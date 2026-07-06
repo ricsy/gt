@@ -356,8 +356,8 @@ function loadOpenApiJson(filePath) {
 }
 
 async function fetchOfficialOpenApiJson(config = createDefaultConfig()) {
-  const pageUrl = config.openapi.live.pageUrl;
   const downloadUrl = await getLiveOpenApiUrlFromNetwork(config);
+  console.log(`[api-sync] Downloading official OpenAPI JSON from: ${downloadUrl}`);
 
   let downloadResponse;
   try {

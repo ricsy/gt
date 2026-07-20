@@ -1,7 +1,8 @@
 allowBuilds:
+  '@prisma/engines': true
   better-sqlite3: false
   tree-sitter: false
-  tree-sitter-go: false
+  tree-sitter-go: true
   tree-sitter-java: false
   tree-sitter-kotlin: false
   tree-sitter-python: false

@@ -16,10 +16,24 @@ Use this skill for:
 ## Workflow
 
 1. Resolve the target repository before acting.
-2. Use `gt issue` for issue state and comments.
+2. Use `gt issue` for issue content, state, and comments.
 3. Use `gt label` for repository, issue, or project label operations.
 4. Use `gt milestone` for milestone lifecycle operations.
 5. If the request is about missing or surprising fields, verify with `gt api` only when needed.
+
+## Updating issue content
+
+Use the high-level update command instead of a raw API request:
+
+```bash
+gt issue update <number> --repo <owner/repo> --title "Updated title"
+gt issue update <number> --repo <owner/repo> --body-file issue.md
+```
+
+- Provide at least one of `--title`, `--body`, or `--body-file`.
+- `--body` and `--body-file` are mutually exclusive.
+- Use `--body-file -` to read Markdown from stdin.
+- Omit `--repo` to resolve the repository from the current checkout, `GT_REPO`, or the configured default.
 
 ## Guardrails
 

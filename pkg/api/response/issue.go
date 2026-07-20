@@ -138,15 +138,15 @@ type CreateIssueRequest struct {
 
 // UpdateIssueRequest is the request body for updating an issue
 type UpdateIssueRequest struct {
-	Repo          string `json:"repo,omitempty"`
-	Title         string `json:"title,omitempty"`
-	Body          string `json:"body,omitempty"`
-	State         string `json:"state,omitempty"`
-	Assignee      string `json:"assignee,omitempty"`
-	Collaborators string `json:"collaborators,omitempty"`
-	Milestone     int    `json:"milestone,omitempty"`
-	Labels        string `json:"labels,omitempty"`
-	Program       string `json:"program,omitempty"`
-	SecurityHole  bool   `json:"security_hole,omitempty"`
-	Branch        string `json:"branch,omitempty"`
+	Repo          string  `json:"repo,omitempty"`
+	Title         *string `json:"title,omitempty"`
+	Body          *string `json:"body,omitempty"`
+	State         string  `json:"state,omitempty"`
+	Assignee      string  `json:"assignee,omitempty"`
+	Collaborators string  `json:"collaborators,omitempty"`
+	Milestone     int     `json:"milestone,omitempty"`
+	Labels        string  `json:"labels,omitempty"`
+	Program       string  `json:"program,omitempty"`
+	SecurityHole  bool    `json:"security_hole,omitempty"`
+	Branch        string  `json:"branch,omitempty"`
 }

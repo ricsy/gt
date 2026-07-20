@@ -118,6 +118,7 @@ func (c *Client) CreateIssue(owner, repo, title, body string) (*Issue, error) {
 
 // UpdateIssue updates an issue
 func (c *Client) UpdateIssue(owner, repo, number string, req UpdateIssueRequest) (*Issue, error) {
+	req.Repo = repo
 	var issue Issue
 	err := c.DoFromEndpoint(Issues.Update, []interface{}{owner, number}, req, &issue)
 	if err != nil {

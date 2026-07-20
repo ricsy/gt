@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"fmt"
+	"io"
+	"os"
 
 	"github.com/ricsy/gt/pkg/api"
 	"github.com/spf13/cobra"
@@ -49,6 +51,15 @@ var issueCreateCmd = &cobra.Command{
 	RunE:  issueCreate,
 }
 
+type issueUpdateOptions struct {
+	repo     string
+	title    string
+	body     string
+	bodyFile string
+}
+
+var issueUpdateCmd = newIssueUpdateCmd()
+
 var issueStateCmd = &cobra.Command{
 	Use:   "state <number>",
 	Short: "Set issue state",
@@ -64,7 +75,7 @@ var issueCommentCmd = &cobra.Command{
 }
 
 func init() {
-	issueCmd.AddCommand(issueListCmd, issueViewCmd, issueCreateCmd, issueStateCmd, issueCommentCmd)
+	issueCmd.AddCommand(issueListCmd, issueViewCmd, issueCreateCmd, issueUpdateCmd, issueStateCmd, issueCommentCmd)
 
 	issueListCmd.Flags().StringVarP(&issueRepo, "repo", "r", "", "Repository name (required)")
 	issueListCmd.Flags().StringVarP(&issueOwner, "owner", "o", "", "Owner name (required)")
@@ -108,6 +119,26 @@ func init() {
 	_ = issueCommentCmd.MarkFlagRequired("body")
 
 	rootCmd.AddCommand(issueCmd)
+}
+
+func newIssueUpdateCmd() *cobra.Command {
+	opts := &issueUpdateOptions{}
+	cmd := &cobra.Command{
+		Use:   "update <number>",
+		Short: "Update an issue",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return issueUpdate(cmd, args[0], opts)
+		},
+	}
+
+	cmd.Flags().StringVarP(&opts.repo, "repo", "r", "", "Repository (owner/repo); defaults to the current repository")
+	cmd.Flags().StringVarP(&opts.title, "title", "t", "", "New issue title")
+	cmd.Flags().StringVarP(&opts.body, "body", "b", "", "New issue body")
+	cmd.Flags().StringVarP(&opts.bodyFile, "body-file", "F", "", "Read the new issue body from a file (use - for stdin)")
+	cmd.MarkFlagsMutuallyExclusive("body", "body-file")
+
+	return cmd
 }
 
 func issueList(cmd *cobra.Command, args []string) error {
@@ -193,6 +224,69 @@ func issueCreate(cmd *cobra.Command, args []string) error {
 	fmt.Printf("Issue created successfully: #%s %s\n", issue.Number, issue.Title)
 	fmt.Printf("URL: %s\n", issue.HTMLURL)
 	return nil
+}
+
+func issueUpdate(cmd *cobra.Command, number string, opts *issueUpdateOptions) error {
+	req, err := buildIssueUpdateRequest(cmd, opts)
+	if err != nil {
+		return err
+	}
+
+	owner, repoName, client, err := resolveRepoClient(opts.repo)
+	if err != nil {
+		return err
+	}
+
+	issue, err := client.UpdateIssue(owner, repoName, number, req)
+	if err != nil {
+		return fmt.Errorf("failed to update issue: %w", err)
+	}
+
+	fmt.Printf("Issue updated successfully: #%s %s\n", issue.Number, issue.Title)
+	fmt.Printf("URL: %s\n", issue.HTMLURL)
+	return nil
+}
+
+func buildIssueUpdateRequest(cmd *cobra.Command, opts *issueUpdateOptions) (api.UpdateIssueRequest, error) {
+	titleChanged := cmd.Flags().Changed("title")
+	bodyChanged := cmd.Flags().Changed("body")
+	bodyFileChanged := cmd.Flags().Changed("body-file")
+	if !titleChanged && !bodyChanged && !bodyFileChanged {
+		return api.UpdateIssueRequest{}, fmt.Errorf("at least one of --title, --body, or --body-file must be provided")
+	}
+
+	req := api.UpdateIssueRequest{}
+	if titleChanged {
+		req.Title = api.StringPtr(opts.title)
+	}
+	if bodyChanged {
+		req.Body = api.StringPtr(opts.body)
+	}
+	if bodyFileChanged {
+		body, err := readIssueBody(cmd, opts.bodyFile)
+		if err != nil {
+			return api.UpdateIssueRequest{}, err
+		}
+		req.Body = api.StringPtr(body)
+	}
+
+	return req, nil
+}
+
+func readIssueBody(cmd *cobra.Command, path string) (string, error) {
+	var (
+		body []byte
+		err  error
+	)
+	if path == "-" {
+		body, err = io.ReadAll(cmd.InOrStdin())
+	} else {
+		body, err = os.ReadFile(path)
+	}
+	if err != nil {
+		return "", fmt.Errorf("failed to read issue body from %q: %w", path, err)
+	}
+	return string(body), nil
 }
 
 func issueState(cmd *cobra.Command, args []string) error {

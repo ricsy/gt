@@ -6,3 +6,10 @@ repos:
         entry: pnpm run lint
         language: system
         pass_filenames: false
+      - id: link-global
+        name: link:global
+        entry: pnpm run link:global
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [ post-commit ]

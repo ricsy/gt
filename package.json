@@ -9,7 +9,7 @@
     "cli"
   ],
   "scripts": {
-    "prepare": "pip install pre-commit && pre-commit install && curl -sfL https://goreleaser.com/install.sh | sh",
+    "setup:hooks": "uv tool install --upgrade pre-commit && uvx pre-commit install --hook-type pre-commit --hook-type post-commit && curl -sfL https://goreleaser.com/install.sh | sh",
     "build": "go build",
     "link:global": "go install .",
     "test": "go test ./...",

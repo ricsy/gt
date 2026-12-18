@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "capabilities": [
+    {
+      "id": "lint:action",
+      "inputs": {}
+    },
+    {
+      "id": "lint:agent",
+      "inputs": {}
+    },
+    {
+      "id": "lint:go",
+      "inputs": {}
+    },
+    {
+      "id": "lint:md",
+      "inputs": {}
+    },
+    {
+      "id": "plugin:bundle",
+      "inputs": {
+        "hosts": [
+          "codex",
+          "claude",
+          "gemini",
+          "dsh"
+        ],
+        "name": "gitee",
+        "displayName": "Gitee",
+        "version": "0.1.0-beta",
+        "description": "Operate Gitee repositories, issues, pull requests, releases, notifications, and related resources through the gt CLI.",
+        "author": "ricsy",
+        "authorUrl": "https://github.com/ricsy",
+        "homepage": "https://github.com/ricsy/gt",
+        "repository": "https://github.com/ricsy/gt",
+        "license": "MIT",
+        "skillsDir": "skills",
+        "iconPath": "assets/gt-logo.svg",
+        "dshEngine": "0.2.2-rc.3",
+        "dshPackageName": "gt",
+        "claudeMarketplace": false
+      }
+    }
+  ]
+}

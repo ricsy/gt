@@ -1,0 +1,14 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Allow this repository's Go module imports"
+condition = "AND"
+targetRules = ["local-github-repository-name"]
+paths = [
+  '''\.go$''',
+]
+regexTarget = "line"
+regexes = [
+  '''^\+?[ \t]*(?:[A-Za-z0-9_]+[ \t]+)?"github\.com/[r]icsy/[g]t(?:/[^"]+)?"[ \t]*\r?$''',
+]

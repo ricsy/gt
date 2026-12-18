@@ -1,11 +1,42 @@
 repos:
   - repo: local
     hooks:
-      - id: lint
-        name: lint
-        entry: pnpm run lint
+      - id: lint-md
+        name: lint:md
+        entry: pnpm run lint:md --cache
+        language: system
+        files: \.md$
+        verbose: true
+      - id: lint-go
+        name: lint:go
+        entry: go run ./scripts/repo-lint.go go
+        language: system
+        files: \.go$
+        pass_filenames: false
+      - id: lint-action
+        name: lint:action
+        entry: pnpm run lint:action --cache
+        language: system
+        files: ^\.github/(workflows|actions)/.*\.ya?ml$
+        verbose: true
+      - id: lint-agent-commit
+        name: lint:agent:commit
+        entry: pnpm run lint:agent --cache --rule-set commit
+        language: system
+        stages:
+          - pre-commit
+        verbose: true
+        require_serial: true
+      - id: lint-agent
+        name: lint:agent
+        entry: pnpm run lint:agent --cache --rule-set repository
+          --require-clean-worktree
         language: system
         pass_filenames: false
+        stages:
+          - pre-push
+        always_run: true
+        verbose: true
       - id: link-global
         name: link:global
         entry: pnpm run link:global
@@ -13,3 +44,5 @@ repos:
         pass_filenames: false
         always_run: true
         stages: [ post-commit ]
+default_stages:
+  - pre-commit

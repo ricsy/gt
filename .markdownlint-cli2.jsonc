@@ -1,0 +1,24 @@
+{
+  "$schema": "https://raw.githubusercontent.com/DavidAnson/markdownlint-cli2/main/schema/markdownlint-cli2-config-schema.json",
+  "config": {
+    "default": true,
+    "MD007": {
+      "indent": 4
+    },
+    "MD013": false,
+    "MD024": {
+      "siblings_only": true
+    },
+    "MD041": false,
+    "MD060": {
+      "style": "compact"
+    }
+  },
+  "gitignore": true,
+  "noProgress": true,
+  "globs": [
+    "!**/node_modules/**",
+    "!**/dist/**",
+    "!.worktrees/**"
+  ]
+}

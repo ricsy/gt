@@ -1,0 +1,29 @@
+# golangci-lint v2 baseline for formatting, correctness, security, and low-noise style checks.
+version: "2"
+
+linters:
+  enable:
+    - errcheck
+    - gosec
+    - govet
+    - ineffassign
+    - misspell
+    - recvcheck
+    - revive
+    - staticcheck
+    - unused
+  settings:
+    staticcheck:
+      checks:
+        - all
+        - -ST1000
+  exclusions:
+    generated: strict
+    rules:
+      - path: _test\.go
+        linters:
+          - gosec
+          - revive
+      - linters:
+          - revive
+        text: "^(exported|package-comments):"

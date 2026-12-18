@@ -1,9 +1,12 @@
 allowBuilds:
-  '@prisma/engines': true
+  '@agentlint/language-go@git+https://github.com/ricsy/agentlint.git#b1ee3ba1cacbb567a92c89e134a94ae921cbee8a&path:packages/language-go': true
+  '@prisma/engines': false
   better-sqlite3: false
   tree-sitter: false
-  tree-sitter-go: true
+  tree-sitter-go: false
   tree-sitter-java: false
   tree-sitter-kotlin: false
   tree-sitter-python: false
   tree-sitter-rust: false
+shellEmulator: true
+verifyDepsBeforeRun: warn

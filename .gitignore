@@ -11,7 +11,6 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 node_modules
-pnpm-lock.yaml
 dist
 build
 .next
@@ -30,4 +29,5 @@ gt.exe
 .gocache
 openspec
 CLAUDE.md
+.agentlint/
 .agentlintcache

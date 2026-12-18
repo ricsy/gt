@@ -9,7 +9,7 @@
     "cli"
   ],
   "scripts": {
-    "setup:hooks": "uv tool install --upgrade pre-commit && uvx pre-commit install --hook-type pre-commit --hook-type post-commit && curl -sfL https://goreleaser.com/install.sh | sh",
+    "setup:hooks": "uv tool install --upgrade pre-commit && uvx pre-commit install --hook-type pre-commit --hook-type post-commit --hook-type pre-push && curl -sfL https://goreleaser.com/install.sh | sh",
     "build": "go build",
     "link:global": "go install .",
     "test": "go test ./...",
@@ -17,9 +17,9 @@
     "test:integration": "pnpm run build && go test -v ./internal/cmd -run TestIntegration",
     "format": "golangci-lint fmt",
     "lint": "npm-run-all2 lint:*",
-    "lint:go": "pnpm run format && golangci-lint run",
-    "lint:agent": "agentlint check",
-    "lint:action": "github-actionlint",
+    "lint:go": "go run ./scripts/repo-lint.go go",
+    "lint:agent": "node scripts/repo-lint.mjs agent",
+    "lint:action": "node scripts/repo-lint.mjs action",
     "lint:goreleaser": "goreleaser check",
     "release": "node scripts/release.js",
     "release:local": "goreleaser release --clean",
@@ -29,12 +29,25 @@
     "api:sync": "node scripts/sync-openapi-json.js",
     "api:coverage:update": "node scripts/generate-openapi-coverage.js",
     "api:coverage:update:live": "node scripts/generate-openapi-coverage.js --live",
-    "test:api-docs": "node --test scripts/compare-api-docs.test.js scripts/sync-openapi-json.test.js"
+    "test:api-docs": "node --test scripts/compare-api-docs.test.js scripts/sync-openapi-json.test.js",
+    "lint:md": "node scripts/repo-lint.mjs md"
   },
   "devDependencies": {
-    "@agentlint/language-go": "file:../../WebstormProjects/agentlint/packages/language-go",
-    "agentlint": "file:../../WebstormProjects/agentlint/packages/agentlint",
+    "@agentlint/language-go": "git+https://github.com/ricsy/agentlint.git#b1ee3ba1cacbb567a92c89e134a94ae921cbee8a&path:packages/language-go",
+    "agentlint": "git+https://github.com/ricsy/agentlint.git#b1ee3ba1cacbb567a92c89e134a94ae921cbee8a",
+    "execa": "^9.6.1",
+    "fast-glob": "^3.3.3",
     "github-actionlint": "^1.7.12",
+    "ignore": "^7.0.6",
+    "markdownlint-cli2": "^0.23.0",
     "npm-run-all2": "^8.0.4"
+  },
+  "engines": {
+    "dsh": "0.2.2-rc.3"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
   }
 }

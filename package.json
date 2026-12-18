@@ -32,6 +32,7 @@
     "test:api-docs": "node --test scripts/compare-api-docs.test.js scripts/sync-openapi-json.test.js",
     "test:release": "node --test scripts/release.test.js",
     "test:scripts": "node --test scripts/compare-api-docs.test.js scripts/release.test.js scripts/sync-openapi-json.test.js",
+    "check:opentest": "opentest validate --json && opentest drift --json",
     "lint:md": "node scripts/repo-lint.mjs md"
   },
   "devDependencies": {

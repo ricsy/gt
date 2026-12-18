@@ -3,8 +3,10 @@ package cmdruntime
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
+	"github.com/ricsy/gt/pkg/auth"
 	"github.com/ricsy/gt/pkg/config"
 )
 
@@ -120,4 +122,98 @@ func TestResolveRepoFromGitRemotePropagatesCancellation(t *testing.T) {
 	if _, err := ResolveRepoFromGitRemote(ctx, "gitee.com"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("ResolveRepoFromGitRemote(canceled) error = %v, want context.Canceled", err)
 	}
+}
+
+func TestRepoHelperResolutionAndClientContract(t *testing.T) {
+	t.Run("ResolveCommandHost follows flag > GT_HOST > default_host > DefaultHost [tc-003-11]", func(t *testing.T) {
+		setupRemoteResolveTest(t, false, "", nil)
+		t.Setenv("GT_HOST", "")
+
+		if got := ResolveCommandHost(); got != config.DefaultHost {
+			t.Fatalf("ResolveCommandHost(default) = %q, want %q", got, config.DefaultHost)
+		}
+
+		cfg := config.DefaultConfig()
+		cfg.DefaultHost = "cfg.gitee.example.com"
+		if err := config.SaveConfig(cfg); err != nil {
+			t.Fatalf("SaveConfig() error = %v", err)
+		}
+		if got := ResolveCommandHost(); got != "cfg.gitee.example.com" {
+			t.Fatalf("ResolveCommandHost(config) = %q, want cfg.gitee.example.com", got)
+		}
+
+		t.Setenv("GT_HOST", "env.gitee.example.com")
+		if got := ResolveCommandHost(); got != "env.gitee.example.com" {
+			t.Fatalf("ResolveCommandHost(env) = %q, want env.gitee.example.com", got)
+		}
+
+		CommandHost = "flag.gitee.example.com"
+		if got := ResolveCommandHost(); got != "flag.gitee.example.com" {
+			t.Fatalf("ResolveCommandHost(flag) = %q, want flag.gitee.example.com", got)
+		}
+	})
+
+	t.Run("ResolveRepoFlag and ResolveRepo enforce precedence owner completion and format checks [tc-003-12]", func(t *testing.T) {
+		setupRemoteResolveTest(t, true, "git@gitee.com:gitee/from-remote.git", nil)
+		t.Setenv("GT_HOST", "")
+		t.Setenv("GT_REPO_SCOPE_MODE", "")
+		t.Setenv("GT_REPO_SCOPE_NAMESPACE", "")
+		t.Setenv("GT_REPO", "gitee/from-env")
+
+		owner, repoName, err := ResolveRepoFlag(context.Background(), "gitee/from-flag")
+		if err != nil || owner != "gitee" || repoName != "from-flag" {
+			t.Fatalf("ResolveRepoFlag(flag) = %s/%s, err=%v", owner, repoName, err)
+		}
+
+		owner, repoName, err = ResolveRepoFlag(context.Background(), "")
+		if err != nil || owner != "gitee" || repoName != "from-env" {
+			t.Fatalf("ResolveRepoFlag(env) = %s/%s, err=%v", owner, repoName, err)
+		}
+
+		t.Setenv("GT_REPO", "")
+		cfg := config.DefaultConfig()
+		cfg.DefaultOwner = "gitee"
+		if err := config.SaveConfig(cfg); err != nil {
+			t.Fatalf("SaveConfig() error = %v", err)
+		}
+		owner, repoName, err = ResolveRepo("demo-only")
+		if err != nil || owner != "gitee" || repoName != "demo-only" {
+			t.Fatalf("ResolveRepo(single-segment) = %s/%s, err=%v", owner, repoName, err)
+		}
+
+		for _, bad := range []string{"", "/repo", "owner/"} {
+			if _, _, err := ResolveRepo(bad); err == nil {
+				t.Fatalf("ResolveRepo(%q) error = nil, want format/required error", bad)
+			}
+		}
+
+		t.Setenv("GT_REPO_SCOPE_MODE", RepoScopeModeOrg)
+		t.Setenv("GT_REPO_SCOPE_NAMESPACE", "gitee")
+		if _, _, err := ResolveRepo("alice/demo"); err == nil || !strings.Contains(err.Error(), "outside the active scope") {
+			t.Fatalf("ResolveRepo(out-of-scope) = %v, want outside scope error", err)
+		}
+	})
+
+	t.Run("GetClient and ResolveRepoClient require auth and return token-bound client [tc-003-13]", func(t *testing.T) {
+		setupRemoteResolveTest(t, false, "", nil)
+		t.Setenv("GT_HOST", "")
+		t.Setenv("GITEE_TOKEN", "")
+		t.Setenv("GT_REPO", "")
+		t.Setenv("GT_REPO_SCOPE_MODE", "")
+		t.Setenv("GT_REPO_SCOPE_NAMESPACE", "")
+		_ = auth.Logout(config.DefaultHost)
+
+		if _, err := GetClient(context.Background()); err == nil || !strings.Contains(err.Error(), "authentication required") {
+			t.Fatalf("GetClient(unauthenticated) = %v, want authentication required", err)
+		}
+
+		t.Setenv("GITEE_TOKEN", "runtime-tok-99")
+		owner, repoName, client, err := ResolveRepoClient(context.Background(), "gitee/demo")
+		if err != nil {
+			t.Fatalf("ResolveRepoClient() error = %v", err)
+		}
+		if owner != "gitee" || repoName != "demo" || client.Token() != "runtime-tok-99" {
+			t.Fatalf("ResolveRepoClient() = %s/%s token=%q", owner, repoName, client.Token())
+		}
+	})
 }

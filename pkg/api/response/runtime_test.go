@@ -25,17 +25,31 @@ func TestIssueUnmarshalMatchesLiveResponseShape(t *testing.T) {
 }
 
 func TestIssueCommentUnmarshalMatchesLiveResponseShape(t *testing.T) {
-	payload := []byte(`{
-		"id": 1,
-		"body": "comment",
-		"source": {},
-		"target": {}
-	}`)
+	t.Run("issue_comment_fields [tc-004-1]", func(t *testing.T) {
+		payload := []byte(`{
+			"id": 1,
+			"body": "comment",
+			"source": {},
+			"target": {}
+		}`)
 
-	var comment IssueComment
-	if err := json.Unmarshal(payload, &comment); err != nil {
-		t.Fatalf("json.Unmarshal(comment) returned error: %v", err)
-	}
+		var comment IssueComment
+		if err := json.Unmarshal(payload, &comment); err != nil {
+			t.Fatalf("json.Unmarshal(comment) returned error: %v", err)
+		}
+		if comment.ID != 1 {
+			t.Fatalf("comment.ID = %d, want 1", comment.ID)
+		}
+		if comment.Body != "comment" {
+			t.Fatalf("comment.Body = %q, want %q", comment.Body, "comment")
+		}
+		if comment.Source == nil {
+			t.Fatal("comment.Source is nil, want empty object")
+		}
+		if comment.Target == nil {
+			t.Fatal("comment.Target is nil, want empty object")
+		}
+	})
 }
 
 func TestCheckRunListUnmarshalMatchesLiveResponseShape(t *testing.T) {

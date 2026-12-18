@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -149,4 +150,126 @@ func TestRepoGitSSHURL(t *testing.T) {
 	if got != want {
 		t.Fatalf("RepoGitSSHURL() = %s, want %s", got, want)
 	}
+}
+
+func TestConfigFilesHostsAndURLsContract(t *testing.T) {
+	t.Run("DefaultDir resolves under isolated HOME and USERPROFILE [tc-002-1]", func(t *testing.T) {
+		isolatedHome := t.TempDir()
+		t.Setenv("HOME", isolatedHome)
+		t.Setenv("USERPROFILE", isolatedHome)
+
+		configDirFunc = DefaultDir
+		t.Cleanup(func() { configDirFunc = DefaultDir })
+
+		want := filepath.Join(isolatedHome, ".config", "gt")
+		if got := Dir(); got != want {
+			t.Fatalf("Dir() = %q, want %q", got, want)
+		}
+		if got := File(); got != filepath.Join(want, "config.yml") {
+			t.Fatalf("File() = %q, want config.yml under %q", got, want)
+		}
+		if got := HostsFile(); got != filepath.Join(want, "hosts.yml") {
+			t.Fatalf("HostsFile() = %q, want hosts.yml under %q", got, want)
+		}
+	})
+
+	t.Run("LoadConfig handles missing empty corrupted YAML and SaveConfig round-trip [tc-002-2]", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		configDirFunc = func() string { return tmpDir }
+		t.Cleanup(func() { configDirFunc = DefaultDir })
+
+		missingCfg, err := LoadConfig()
+		if err != nil {
+			t.Fatalf("LoadConfig(missing) error = %v", err)
+		}
+		if missingCfg.DefaultHost != DefaultHost {
+			t.Fatalf("LoadConfig(missing).DefaultHost = %q, want %q", missingCfg.DefaultHost, DefaultHost)
+		}
+
+		if err := os.WriteFile(File(), []byte(""), 0600); err != nil {
+			t.Fatalf("WriteFile(empty) error = %v", err)
+		}
+		emptyCfg, err := LoadConfig()
+		if err != nil {
+			t.Fatalf("LoadConfig(empty) error = %v", err)
+		}
+		if emptyCfg.DefaultRepo != "" || emptyCfg.DefaultHost != "" {
+			t.Fatalf("LoadConfig(empty) = %+v, want zero-value Config", emptyCfg)
+		}
+
+		if err := os.WriteFile(File(), []byte("default_repo: [unclosed\n"), 0600); err != nil {
+			t.Fatalf("WriteFile(corrupt) error = %v", err)
+		}
+		if _, err := LoadConfig(); err == nil {
+			t.Fatal("LoadConfig(corrupt) error = nil, want YAML parse error")
+		}
+
+		want := &Config{
+			DefaultRepo:        "gitee/demo",
+			DefaultOwner:       "gitee",
+			DefaultHost:        "gitee.example.com",
+			RepoScopeMode:      "org",
+			RepoScopeNamespace: "gitee",
+		}
+		if err := SaveConfig(want); err != nil {
+			t.Fatalf("SaveConfig() error = %v", err)
+		}
+		got, err := LoadConfig()
+		if err != nil {
+			t.Fatalf("LoadConfig(round-trip) error = %v", err)
+		}
+		if *got != *want {
+			t.Fatalf("round-trip Config = %+v, want %+v", *got, *want)
+		}
+	})
+
+	t.Run("LoadHosts handles missing empty null and corrupted YAML [tc-002-3]", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		configDirFunc = func() string { return tmpDir }
+		t.Cleanup(func() { configDirFunc = DefaultDir })
+
+		if err := os.WriteFile(HostsFile(), []byte(""), 0600); err != nil {
+			t.Fatalf("WriteFile(empty hosts) error = %v", err)
+		}
+		emptyHosts, err := LoadHosts()
+		if err != nil {
+			t.Fatalf("LoadHosts(empty) error = %v", err)
+		}
+		if _, ok := emptyHosts[DefaultHost]; !ok {
+			t.Fatalf("LoadHosts(empty) missing default host %q: %+v", DefaultHost, emptyHosts)
+		}
+
+		if err := os.WriteFile(HostsFile(), []byte("null\n"), 0600); err != nil {
+			t.Fatalf("WriteFile(null hosts) error = %v", err)
+		}
+		nullHosts, err := LoadHosts()
+		if err != nil {
+			t.Fatalf("LoadHosts(null) error = %v", err)
+		}
+		if _, ok := nullHosts[DefaultHost]; !ok {
+			t.Fatalf("LoadHosts(null) missing default host %q: %+v", DefaultHost, nullHosts)
+		}
+
+		if err := os.WriteFile(HostsFile(), []byte("gitee.com: [broken\n"), 0600); err != nil {
+			t.Fatalf("WriteFile(corrupt hosts) error = %v", err)
+		}
+		if _, err := LoadHosts(); err == nil {
+			t.Fatal("LoadHosts(corrupt) error = nil, want YAML parse error")
+		}
+	})
+
+	t.Run("APIURL WebURL and Git URL builders format host and repo uniformly [tc-002-4]", func(t *testing.T) {
+		if got := WebURL("gitee.example.com"); got != "https://gitee.example.com" {
+			t.Fatalf("WebURL() = %q, want https://gitee.example.com", got)
+		}
+		if got := APIURL("gitee.example.com"); got != "https://gitee.example.com/api/v5" {
+			t.Fatalf("APIURL() = %q, want https://gitee.example.com/api/v5", got)
+		}
+		if got := RepoGitHTTPSURL("gitee.example.com", "gitee", "demo"); got != "https://gitee.example.com/gitee/demo.git" {
+			t.Fatalf("RepoGitHTTPSURL() = %q", got)
+		}
+		if got := RepoGitSSHURL("gitee.example.com", "gitee", "demo"); got != "git@gitee.example.com:gitee/demo.git" {
+			t.Fatalf("RepoGitSSHURL() = %q", got)
+		}
+	})
 }

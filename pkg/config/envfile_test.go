@@ -3,8 +3,24 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+func ensureUnsetEnvForTest(t *testing.T, keys ...string) {
+	t.Helper()
+	for _, key := range keys {
+		prev, existed := os.LookupEnv(key)
+		_ = os.Unsetenv(key)
+		t.Cleanup(func() {
+			if existed {
+				_ = os.Setenv(key, prev)
+			} else {
+				_ = os.Unsetenv(key)
+			}
+		})
+	}
+}
 
 func TestResolveEnvFile(t *testing.T) {
 	cases := []struct {
@@ -51,4 +67,77 @@ func TestLoadEnvFileSetsMissingVariablesOnly(t *testing.T) {
 	if got := os.Getenv("GT_QUOTED"); got != "quoted value" {
 		t.Fatalf("GT_QUOTED = %q, want %q", got, "quoted value")
 	}
+}
+
+func TestEnvFileContract(t *testing.T) {
+	t.Run("ResolveEnvFile trims explicit path and falls back to GT_ENV_FILE [tc-002-5]", func(t *testing.T) {
+		t.Setenv("GT_ENV_FILE", "  /tmp/from-env.env  ")
+		if got := ResolveEnvFile("  custom.env  "); got != "custom.env" {
+			t.Fatalf("ResolveEnvFile(explicit) = %q, want custom.env", got)
+		}
+		if got := ResolveEnvFile("   "); got != "/tmp/from-env.env" {
+			t.Fatalf("ResolveEnvFile(whitespace) = %q, want /tmp/from-env.env", got)
+		}
+	})
+
+	t.Run("LoadEnvFile ignores empty path comments blank lines and preserves existing env [tc-002-6]", func(t *testing.T) {
+		if err := LoadEnvFile("   "); err != nil {
+			t.Fatalf("LoadEnvFile(blank) error = %v", err)
+		}
+
+		t.Setenv("GT_TEST_KEEP_EXISTING", "from-process")
+		ensureUnsetEnvForTest(t, "GT_TEST_PLAIN", "GT_TEST_EXPORTED", "GT_TEST_SPACED")
+
+		envFile := filepath.Join(t.TempDir(), ".env")
+		content := strings.Join([]string{
+			"",
+			"   # comment line",
+			"GT_TEST_KEEP_EXISTING=should-not-overwrite",
+			"GT_TEST_PLAIN = plain-value",
+			`export GT_TEST_EXPORTED="quoted with spaces"`,
+			"export   GT_TEST_SPACED = unquoted-val",
+		}, "\n")
+		if err := os.WriteFile(envFile, []byte(content), 0600); err != nil {
+			t.Fatalf("WriteFile() error = %v", err)
+		}
+
+		if err := LoadEnvFile(envFile); err != nil {
+			t.Fatalf("LoadEnvFile() error = %v", err)
+		}
+		if got := os.Getenv("GT_TEST_KEEP_EXISTING"); got != "from-process" {
+			t.Fatalf("GT_TEST_KEEP_EXISTING = %q, want from-process", got)
+		}
+		if got := os.Getenv("GT_TEST_PLAIN"); got != "plain-value" {
+			t.Fatalf("GT_TEST_PLAIN = %q, want plain-value", got)
+		}
+		if got := os.Getenv("GT_TEST_EXPORTED"); got != "quoted with spaces" {
+			t.Fatalf("GT_TEST_EXPORTED = %q, want quoted with spaces", got)
+		}
+		if got := os.Getenv("GT_TEST_SPACED"); got != "unquoted-val" {
+			t.Fatalf("GT_TEST_SPACED = %q, want unquoted-val", got)
+		}
+	})
+
+	t.Run("LoadEnvFile rejects missing file missing equals and empty key [tc-002-7]", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		if err := LoadEnvFile(filepath.Join(tmpDir, "missing.env")); err == nil {
+			t.Fatal("LoadEnvFile(missing) error = nil, want file open error")
+		}
+
+		noEquals := filepath.Join(tmpDir, "no-equals.env")
+		if err := os.WriteFile(noEquals, []byte("INVALID_LINE\n"), 0600); err != nil {
+			t.Fatalf("WriteFile() error = %v", err)
+		}
+		if err := LoadEnvFile(noEquals); err == nil || !strings.Contains(err.Error(), "line 1: expected KEY=VALUE") {
+			t.Fatalf("LoadEnvFile(no-equals) error = %v, want line 1 expected KEY=VALUE", err)
+		}
+
+		emptyKey := filepath.Join(tmpDir, "empty-key.env")
+		if err := os.WriteFile(emptyKey, []byte("# ok\nexport =value\n"), 0600); err != nil {
+			t.Fatalf("WriteFile() error = %v", err)
+		}
+		if err := LoadEnvFile(emptyKey); err == nil || !strings.Contains(err.Error(), "line 2: empty key") {
+			t.Fatalf("LoadEnvFile(empty-key) error = %v, want line 2 empty key", err)
+		}
+	})
 }

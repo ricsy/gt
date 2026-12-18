@@ -16,39 +16,32 @@ var ErrNotLoggedIn = errors.New("not logged in")
 func Login(host, token, username string) error {
 	defer invalidateAuthCache()
 
-	hosts, err := config.LoadHosts()
-	if err != nil {
-		return err
-	}
-
-	previousUser := hosts[host].User
-	hosts[host] = config.HostAuth{
-		Token: token,
-		User:  username,
-	}
-
-	if err := config.SaveHosts(hosts); err != nil {
+	var previousUser string
+	if err := config.UpdateHosts(func(hosts map[string]config.HostAuth) (bool, error) {
+		previousUser = hosts[host].User
+		hosts[host] = config.HostAuth{
+			Token: token,
+			User:  username,
+		}
+		return true, nil
+	}); err != nil {
 		return err
 	}
 
 	if previousUser != "" && previousUser != username {
-		cfg, err := config.LoadConfig()
-		if err != nil {
-			return err
-		}
-		updated := false
-		if cfg.DefaultRepo != "" {
-			cfg.DefaultRepo = ""
-			updated = true
-		}
-		if cfg.DefaultOwner != "" {
-			cfg.DefaultOwner = ""
-			updated = true
-		}
-		if updated {
-			if err := config.SaveConfig(cfg); err != nil {
-				return err
+		if err := config.UpdateConfig(func(cfg *config.Config) (bool, error) {
+			updated := false
+			if cfg.DefaultRepo != "" {
+				cfg.DefaultRepo = ""
+				updated = true
 			}
+			if cfg.DefaultOwner != "" {
+				cfg.DefaultOwner = ""
+				updated = true
+			}
+			return updated, nil
+		}); err != nil {
+			return err
 		}
 	}
 
@@ -59,18 +52,13 @@ func Login(host, token, username string) error {
 func Logout(host string) error {
 	defer invalidateAuthCache()
 
-	hosts, err := config.LoadHosts()
-	if err != nil {
-		return err
-	}
-
-	delete(hosts, host)
-
-	if err := config.SaveHosts(hosts); err != nil {
-		return err
-	}
-
-	return nil
+	return config.UpdateHosts(func(hosts map[string]config.HostAuth) (bool, error) {
+		if _, exists := hosts[host]; !exists {
+			return false, nil
+		}
+		delete(hosts, host)
+		return true, nil
+	})
 }
 
 // CurrentUser returns the logged-in username for the host

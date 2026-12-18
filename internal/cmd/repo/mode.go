@@ -21,6 +21,14 @@ type repoModeOutput struct {
 	Description string `json:"description"`
 }
 
+func updateRepoScopeConfig(mode, namespace string) error {
+	return config.UpdateConfig(func(cfg *config.Config) (bool, error) {
+		cfg.RepoScopeMode = mode
+		cfg.RepoScopeNamespace = namespace
+		return true, nil
+	})
+}
+
 func renderRepoModeText(output repoModeOutput, context surface.CLITextContext) error {
 	_, err := fmt.Fprintf(context.Writer, "Repo scope mode: %s\n", output.Description)
 	return err
@@ -61,13 +69,7 @@ func repoModeSurfaceDeclarations() []surface.Declaration {
 				return "Lock repository scope mode to personal"
 			},
 			Execute: func(_ repoModeEmptyInput, _ surface.ExecutionContext) (repoModeOutput, error) {
-				cfg, err := config.LoadConfig()
-				if err != nil {
-					return repoModeOutput{}, err
-				}
-				cfg.RepoScopeMode = cmdruntime.RepoScopeModePersonal
-				cfg.RepoScopeNamespace = ""
-				if err := config.SaveConfig(cfg); err != nil {
+				if err := updateRepoScopeConfig(cmdruntime.RepoScopeModePersonal, ""); err != nil {
 					return repoModeOutput{}, err
 				}
 				return repoModeOutput{
@@ -94,13 +96,7 @@ func repoModeSurfaceDeclarations() []surface.Declaration {
 				return fmt.Sprintf("Lock repository scope mode to org %s", input.Namespace)
 			},
 			Execute: func(input repoModeOrgInput, _ surface.ExecutionContext) (repoModeOutput, error) {
-				cfg, err := config.LoadConfig()
-				if err != nil {
-					return repoModeOutput{}, err
-				}
-				cfg.RepoScopeMode = cmdruntime.RepoScopeModeOrg
-				cfg.RepoScopeNamespace = input.Namespace
-				if err := config.SaveConfig(cfg); err != nil {
+				if err := updateRepoScopeConfig(cmdruntime.RepoScopeModeOrg, input.Namespace); err != nil {
 					return repoModeOutput{}, err
 				}
 				return repoModeOutput{
@@ -123,13 +119,7 @@ func repoModeSurfaceDeclarations() []surface.Declaration {
 				return "Clear repository scope mode"
 			},
 			Execute: func(_ repoModeEmptyInput, _ surface.ExecutionContext) (repoModeOutput, error) {
-				cfg, err := config.LoadConfig()
-				if err != nil {
-					return repoModeOutput{}, err
-				}
-				cfg.RepoScopeMode = ""
-				cfg.RepoScopeNamespace = ""
-				if err := config.SaveConfig(cfg); err != nil {
+				if err := updateRepoScopeConfig("", ""); err != nil {
 					return repoModeOutput{}, err
 				}
 				return repoModeOutput{

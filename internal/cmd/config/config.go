@@ -111,25 +111,23 @@ func SurfaceDeclarations() []surface.Declaration {
 				return fmt.Sprintf("Set config %s", input.Key)
 			},
 			Execute: func(input configSetInput, _ surface.ExecutionContext) (configGetOutput, error) {
-				cfg, err := pkgconfig.LoadConfig()
-				if err != nil {
-					return configGetOutput{}, err
-				}
-				switch input.Key {
-				case "default_repo":
-					cfg.DefaultRepo = input.Value
-				case "default_owner":
-					cfg.DefaultOwner = input.Value
-				case "default_host":
-					cfg.DefaultHost = input.Value
-				case "repo_scope_mode":
-					cfg.RepoScopeMode = input.Value
-				case "repo_scope_namespace":
-					cfg.RepoScopeNamespace = input.Value
-				default:
-					return configGetOutput{}, fmt.Errorf("unknown key: %s", input.Key)
-				}
-				if err := pkgconfig.SaveConfig(cfg); err != nil {
+				if err := pkgconfig.UpdateConfig(func(cfg *pkgconfig.Config) (bool, error) {
+					switch input.Key {
+					case "default_repo":
+						cfg.DefaultRepo = input.Value
+					case "default_owner":
+						cfg.DefaultOwner = input.Value
+					case "default_host":
+						cfg.DefaultHost = input.Value
+					case "repo_scope_mode":
+						cfg.RepoScopeMode = input.Value
+					case "repo_scope_namespace":
+						cfg.RepoScopeNamespace = input.Value
+					default:
+						return false, fmt.Errorf("unknown key: %s", input.Key)
+					}
+					return true, nil
+				}); err != nil {
 					return configGetOutput{}, err
 				}
 				return configGetOutput(input), nil

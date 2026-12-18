@@ -50,6 +50,83 @@ func File() string {
 
 // LoadHosts reads and parses hosts.yml
 func LoadHosts() (map[string]HostAuth, error) {
+	return readHostsFile()
+}
+
+// SaveHosts writes hosts to hosts.yml
+func SaveHosts(hosts map[string]HostAuth) error {
+	data, err := yaml.Marshal(hosts)
+	if err != nil {
+		return err
+	}
+
+	return writeStateFile(HostsFile(), data)
+}
+
+// UpdateHosts 在单次跨进程文件锁临界区内读取、修改并原子落盘 hosts.yml。
+// 若 mutate 返回 changed=false 或非 nil 错误，则不写盘并释放锁。
+func UpdateHosts(mutate func(map[string]HostAuth) (bool, error)) error {
+	if mutate == nil {
+		return nil
+	}
+	path := HostsFile()
+	return withStateFileLock(path, func(ctx context.Context) error {
+		hosts, err := readHostsFile()
+		if err != nil {
+			return err
+		}
+		changed, err := mutate(hosts)
+		if err != nil || !changed {
+			return err
+		}
+		data, err := yaml.Marshal(hosts)
+		if err != nil {
+			return err
+		}
+		return statefile.WriteFile(ctx, path, data, statefile.WithFileMode(0o600))
+	})
+}
+
+// LoadConfig reads and parses config.yml
+func LoadConfig() (*Config, error) {
+	return readConfigFile()
+}
+
+// SaveConfig writes config to config.yml
+func SaveConfig(cfg *Config) error {
+	data, err := yaml.Marshal(cfg)
+	if err != nil {
+		return err
+	}
+
+	return writeStateFile(File(), data)
+}
+
+// UpdateConfig 在单次跨进程文件锁临界区内读取、修改并原子落盘 config.yml。
+// 若 mutate 返回 changed=false 或非 nil 错误，则不写盘并释放锁。
+func UpdateConfig(mutate func(*Config) (bool, error)) error {
+	if mutate == nil {
+		return nil
+	}
+	path := File()
+	return withStateFileLock(path, func(ctx context.Context) error {
+		cfg, err := readConfigFile()
+		if err != nil {
+			return err
+		}
+		changed, err := mutate(cfg)
+		if err != nil || !changed {
+			return err
+		}
+		data, err := yaml.Marshal(cfg)
+		if err != nil {
+			return err
+		}
+		return statefile.WriteFile(ctx, path, data, statefile.WithFileMode(0o600))
+	})
+}
+
+func readHostsFile() (map[string]HostAuth, error) {
 	data, err := os.ReadFile(HostsFile())
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -70,18 +147,7 @@ func LoadHosts() (map[string]HostAuth, error) {
 	return hosts, nil
 }
 
-// SaveHosts writes hosts to hosts.yml
-func SaveHosts(hosts map[string]HostAuth) error {
-	data, err := yaml.Marshal(hosts)
-	if err != nil {
-		return err
-	}
-
-	return writeStateFile(HostsFile(), data)
-}
-
-// LoadConfig reads and parses config.yml
-func LoadConfig() (*Config, error) {
+func readConfigFile() (*Config, error) {
 	data, err := os.ReadFile(File())
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -102,17 +168,7 @@ func LoadConfig() (*Config, error) {
 	return &cfg, nil
 }
 
-// SaveConfig writes config to config.yml
-func SaveConfig(cfg *Config) error {
-	data, err := yaml.Marshal(cfg)
-	if err != nil {
-		return err
-	}
-
-	return writeStateFile(File(), data)
-}
-
-func writeStateFile(path string, data []byte) error {
+func withStateFileLock(path string, fn func(context.Context) error) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
@@ -121,6 +177,12 @@ func writeStateFile(path string, data []byte) error {
 	ctx := context.Background()
 	lockPath := path + ".lock"
 	return statefile.WithLock(ctx, lockPath, 0, func() error {
+		return fn(ctx)
+	})
+}
+
+func writeStateFile(path string, data []byte) error {
+	return withStateFileLock(path, func(ctx context.Context) error {
 		return statefile.WriteFile(ctx, path, data, statefile.WithFileMode(0o600))
 	})
 }

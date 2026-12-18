@@ -1,8 +1,10 @@
 package auth
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/ricsy/gt/pkg/config"
@@ -534,5 +536,55 @@ func TestLoginAndLogoutInvalidateCacheOnSaveFailure(t *testing.T) {
 	authCacheMu.RUnlock()
 	if cacheAfterFailedLogout != nil {
 		t.Fatal("expected authCache to be invalidated after failed Logout")
+	}
+}
+
+func TestConcurrentLoginDistinctHosts(t *testing.T) {
+	prevDir := config.Dir()
+	tmpDir := t.TempDir()
+	config.SetConfigDirFunc(func() string { return tmpDir })
+	invalidateAuthCache()
+	t.Cleanup(func() {
+		config.SetConfigDirFunc(func() string { return prevDir })
+		invalidateAuthCache()
+	})
+
+	const workers = 12
+	var wg sync.WaitGroup
+	errCh := make(chan error, workers)
+
+	for i := 0; i < workers; i++ {
+		i := i
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			host := fmt.Sprintf("concurrent-%02d.example.com", i)
+			if err := Login(host, fmt.Sprintf("tok-%02d", i), fmt.Sprintf("user-%02d", i)); err != nil {
+				errCh <- fmt.Errorf("Login(%s): %w", host, err)
+			}
+		}()
+	}
+
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatal(err)
+	}
+
+	hosts, err := config.LoadHosts()
+	if err != nil {
+		t.Fatalf("LoadHosts() error = %v", err)
+	}
+	for i := 0; i < workers; i++ {
+		host := fmt.Sprintf("concurrent-%02d.example.com", i)
+		got, ok := hosts[host]
+		if !ok {
+			t.Fatalf("lost concurrent login for %s; stored hosts=%d", host, len(hosts))
+		}
+		wantToken := fmt.Sprintf("tok-%02d", i)
+		wantUser := fmt.Sprintf("user-%02d", i)
+		if got.Token != wantToken || got.User != wantUser {
+			t.Fatalf("hosts[%s] = %+v, want token=%s user=%s", host, got, wantToken, wantUser)
+		}
 	}
 }

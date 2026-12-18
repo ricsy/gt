@@ -10,12 +10,14 @@ const {
   collectOpenApiOperations,
   compareApiDocs,
   createDefaultConfig,
+  fetchOfficialOpenApiJson,
   formatFindings,
   getLiveOpenApiUrl,
   getLiveOpenApiUrlFromNetwork,
   loadConfig,
   normalizeGoPath,
   normalizeOpenApiPath,
+  schemaPropertyNames,
 } = require("./compare-api-docs");
 
 test("normalizes OpenAPI and Go endpoint templates into comparable paths", () => {
@@ -138,8 +140,8 @@ test("compares endpoints and parameters deterministically", () => {
     ["parameter.query"],
   );
   assert.deepEqual(
-    findings.extra.map((finding) => finding.code),
-    ["endpoint.extra"],
+    findings.extra.map((finding) => `${finding.method} ${finding.path}`),
+    ["GET /extra", "POST /repos/{param1}/{param2}/issues"],
   );
   assert.deepEqual(
     findings.unknown.map((finding) => finding.code),
@@ -366,4 +368,170 @@ test("endpoint-level request struct bindings prevent OpenAPICompatibilityOptions
   assert.equal(findings.missing[0].code, "parameter.formData");
   assert.equal(findings.missing[0].parameter, "cve_id");
   assert.deepEqual(findings.missing[0].requestStructs, ["UpdateIssueRequest"]);
+});
+
+test("reports undeclared HTTP method on an existing OpenAPI path as endpoint.extra", () => {
+  const config = createDefaultConfig();
+  const openApi = {
+    paths: {
+      "/v5/repos/{owner}/{repo}/issues": {
+        get: {
+          parameters: [
+            { name: "owner", in: "path" },
+            { name: "repo", in: "path" },
+          ],
+        },
+      },
+    },
+  };
+  const go = {
+    endpoints: [
+      { group: "Issues", action: "List", method: "GET", path: "/repos/%s/%s/issues" },
+      { group: "Issues", action: "Purge", method: "DELETE", path: "/repos/%s/%s/issues" },
+    ],
+    requestStructs: {},
+    endpointBindings: [],
+  };
+
+  const findings = compareApiDocs(openApi, go, config);
+
+  assert.equal(findings.missing.length, 0);
+  assert.equal(findings.different.length, 0);
+  assert.equal(findings.extra.length, 1);
+  assert.equal(findings.extra[0].code, "endpoint.extra");
+  assert.equal(findings.extra[0].method, "DELETE");
+  assert.equal(findings.extra[0].path, "/repos/{param1}/{param2}/issues");
+});
+
+test("expands allOf, oneOf, and anyOf body schema properties recursively and detects missing fields", () => {
+  const config = createDefaultConfig();
+  const openApi = {
+    definitions: {
+      BasePayload: {
+        type: "object",
+        properties: {
+          title: { type: "string" },
+        },
+      },
+      RecursiveNode: {
+        allOf: [
+          { $ref: "#/definitions/RecursiveNode" },
+          { properties: { recursive_field: { type: "string" } } },
+        ],
+      },
+    },
+    paths: {
+      "/v5/repos/{owner}/{repo}/items": {
+        post: {
+          parameters: [
+            { name: "owner", in: "path" },
+            { name: "repo", in: "path" },
+            {
+              name: "body",
+              in: "body",
+              schema: {
+                allOf: [
+                  { $ref: "#/definitions/BasePayload" },
+                  {
+                    oneOf: [
+                      { properties: { branch: { type: "string" } } },
+                      { properties: { tag: { type: "string" } } },
+                    ],
+                  },
+                  {
+                    anyOf: [
+                      { $ref: "#/definitions/BasePayload" },
+                      { $ref: "#/definitions/RecursiveNode" },
+                      { properties: { note: { type: "string" } } },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    },
+  };
+
+  const bodySchema = openApi.paths["/v5/repos/{owner}/{repo}/items"].post.parameters[2].schema;
+  assert.deepEqual(schemaPropertyNames(openApi, bodySchema), [
+    "branch",
+    "note",
+    "recursive_field",
+    "tag",
+    "title",
+  ]);
+
+  const go = {
+    endpoints: [
+      { group: "Items", action: "Create", method: "POST", path: "/repos/%s/%s/items" },
+    ],
+    requestStructs: {
+      CreateItemRequest: {
+        fields: [
+          { name: "Title", paramName: "title" },
+          { name: "Branch", paramName: "branch" },
+        ],
+      },
+    },
+    endpointBindings: [
+      {
+        method: "POST",
+        path: "/repos/%s/%s/items",
+        function: "CreateItem",
+        file: "pkg/api/item.go",
+        line: 10,
+        requestStructs: ["CreateItemRequest"],
+      },
+    ],
+  };
+
+  const findings = compareApiDocs(openApi, go, config);
+  assert.deepEqual(
+    findings.missing.map((finding) => `${finding.code}:${finding.parameter}`),
+    [
+      "parameter.body:note",
+      "parameter.body:recursive_field",
+      "parameter.body:tag",
+    ],
+  );
+});
+
+test("live OpenAPI fetch passes AbortSignal timeout to both page and spec requests", async () => {
+  const originalFetch = global.fetch;
+  const seenSignals = [];
+  try {
+    global.fetch = async (url, init) => {
+      seenSignals.push({ url, signal: init?.signal });
+      if (url === "https://example.com/docs/v5") {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => '<html><a class="download-button" href="/v5/spec.json">Spec</a></html>',
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ swagger: "2.0", paths: {} }),
+      };
+    };
+
+    const spec = await fetchOfficialOpenApiJson({
+      openapi: {
+        live: {
+          pageUrl: "https://example.com/docs/v5",
+          downloadSelector: ".download-button",
+        },
+      },
+    });
+    assert.deepEqual(spec, { swagger: "2.0", paths: {} });
+    assert.equal(seenSignals.length, 2);
+    for (const entry of seenSignals) {
+      assert.ok(entry.signal instanceof AbortSignal, `expected AbortSignal for ${entry.url}`);
+    }
+  } finally {
+    global.fetch = originalFetch;
+  }
 });

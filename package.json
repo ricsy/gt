@@ -22,7 +22,7 @@
     "lint:action": "node scripts/repo-lint.mjs action",
     "lint:goreleaser": "goreleaser check",
     "release": "node scripts/release.js",
-    "release:local": "goreleaser release --clean",
+    "release:local": "goreleaser release --clean --skip=publish",
     "release:beta": "goreleaser release --clean --snapshot",
     "api:diff": "node scripts/compare-api-docs.js",
     "api:diff:live": "node scripts/compare-api-docs.js --live",
@@ -33,6 +33,7 @@
     "test:release": "node --test scripts/release.test.js",
     "test:scripts": "node --test scripts/compare-api-docs.test.js scripts/release.test.js scripts/sync-openapi-json.test.js",
     "check:opentest": "opentest validate --json && opentest drift --json",
+    "check:version": "node scripts/check-version-consistency.js",
     "lint:md": "node scripts/repo-lint.mjs md"
   },
   "devDependencies": {

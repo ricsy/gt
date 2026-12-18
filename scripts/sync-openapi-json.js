@@ -60,6 +60,29 @@ function formatOpenApiJson(openApi) {
   return `${JSON.stringify(openApi, null, 2)}\n`;
 }
 
+function writeFileAtomically(filePath, content) {
+  const dir = path.dirname(filePath);
+  const base = path.basename(filePath);
+  const tempPath = path.join(
+    dir,
+    `.${base}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`,
+  );
+
+  try {
+    fs.writeFileSync(tempPath, content, "utf8");
+    fs.renameSync(tempPath, filePath);
+  } catch (error) {
+    try {
+      if (fs.existsSync(tempPath)) {
+        fs.unlinkSync(tempPath);
+      }
+    } catch {
+      // 忽略清理异常，保留原始写盘错误。
+    }
+    throw error;
+  }
+}
+
 function writeIfChanged(filePath, content) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
 
@@ -68,7 +91,7 @@ function writeIfChanged(filePath, content) {
     return false;
   }
 
-  fs.writeFileSync(filePath, content);
+  writeFileAtomically(filePath, content);
   return true;
 }
 
@@ -128,5 +151,6 @@ module.exports = {
   helpText,
   parseArgs,
   syncOpenApiJson,
+  writeFileAtomically,
   writeIfChanged,
 };

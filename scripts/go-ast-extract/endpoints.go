@@ -5,6 +5,7 @@ import (
 	"go/parser"
 	"go/token"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"unicode"
@@ -245,10 +246,11 @@ func parameterName(fieldName string, tag *ast.BasicLit, tagKeys []string, nameCa
 	if err != nil {
 		return convertName(fieldName, nameCase), nil
 	}
+	structTag := reflect.StructTag(raw)
 	var tags []string
 	for _, key := range tagKeys {
-		value := lookupStructTag(raw, key)
-		if value == "" || value == "-" {
+		value, ok := structTag.Lookup(key)
+		if !ok || value == "" || value == "-" {
 			continue
 		}
 		name := strings.Split(value, ",")[0]
@@ -259,47 +261,6 @@ func parameterName(fieldName string, tag *ast.BasicLit, tagKeys []string, nameCa
 		return name, tags
 	}
 	return convertName(fieldName, nameCase), tags
-}
-
-func lookupStructTag(tag, key string) string {
-	prefix := key + ":"
-	for tag != "" {
-		tag = strings.TrimLeft(tag, " ")
-		if tag == "" {
-			break
-		}
-		i := strings.Index(tag, ":")
-		if i <= 0 {
-			break
-		}
-		name := tag[:i]
-		tag = tag[i+1:]
-		if !strings.HasPrefix(tag, "\"") {
-			break
-		}
-		value, rest, ok := readQuoted(tag)
-		if !ok {
-			break
-		}
-		if name == key || name+":" == prefix {
-			return value
-		}
-		tag = rest
-	}
-	return ""
-}
-
-func readQuoted(input string) (string, string, bool) {
-	for i := 1; i < len(input); i++ {
-		if input[i] == '"' && input[i-1] != '\\' {
-			value, err := strconv.Unquote(input[:i+1])
-			if err != nil {
-				return "", "", false
-			}
-			return value, input[i+1:], true
-		}
-	}
-	return "", "", false
 }
 
 func lowerCamel(value string) string {

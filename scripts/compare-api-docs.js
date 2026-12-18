@@ -6,6 +6,7 @@ const path = require("node:path");
 
 const HTTP_METHODS = new Set(["get", "post", "put", "patch", "delete"]);
 const DEFAULT_CONFIG_PATH = "scripts/api-doc-diff.config.json";
+const DEFAULT_FETCH_TIMEOUT_MS = 30_000;
 
 function createDefaultConfig() {
   return {
@@ -233,25 +234,41 @@ function schemaPropertyNames(openApi, schema, seen = new Set()) {
   if (!schema || typeof schema !== "object") {
     return [];
   }
-  if (schema.$ref) {
+  const names = new Set();
+  if (schema.$ref && !seen.has(schema.$ref)) {
     const ref = schema.$ref.replace(/^#\//, "").split("/");
     let target = openApi;
     for (const part of ref) {
       target = target && target[part];
     }
-    if (!target || seen.has(schema.$ref)) {
-      return [];
+    if (target) {
+      const nextSeen = new Set(seen);
+      nextSeen.add(schema.$ref);
+      for (const name of schemaPropertyNames(openApi, target, nextSeen)) {
+        names.add(name);
+      }
     }
-    seen.add(schema.$ref);
-    return schemaPropertyNames(openApi, target, seen);
   }
   if (schema.properties && typeof schema.properties === "object") {
-    return Object.keys(schema.properties).sort();
+    for (const name of Object.keys(schema.properties)) {
+      names.add(name);
+    }
+  }
+  for (const combiner of ["allOf", "oneOf", "anyOf"]) {
+    if (Array.isArray(schema[combiner])) {
+      for (const branch of schema[combiner]) {
+        for (const name of schemaPropertyNames(openApi, branch, seen)) {
+          names.add(name);
+        }
+      }
+    }
   }
   if (schema.items) {
-    return schemaPropertyNames(openApi, schema.items, seen);
+    for (const name of schemaPropertyNames(openApi, schema.items, seen)) {
+      names.add(name);
+    }
   }
-  return [];
+  return [...names].sort();
 }
 
 function compareApiDocs(openApi, goMetadata, config = createDefaultConfig()) {
@@ -335,10 +352,9 @@ function compareApiDocs(openApi, goMetadata, config = createDefaultConfig()) {
   }
 
   const openApiEndpointKeys = new Set(openApiOperations.map((operation) => `${operation.method} ${operation.normalizedPath}`));
-  const openApiPaths = new Set(openApiOperations.map((operation) => operation.normalizedPath));
   for (const endpoint of goEndpoints) {
     const key = `${endpoint.method} ${endpoint.normalizedPath}`;
-    if (!openApiEndpointKeys.has(key) && !openApiPaths.has(endpoint.normalizedPath)) {
+    if (!openApiEndpointKeys.has(key)) {
       findings.extra.push({
         code: "endpoint.extra",
         message: `${endpoint.group}.${endpoint.action} defines ${endpoint.method} ${endpoint.path} not found in OpenAPI document`,
@@ -472,7 +488,7 @@ async function fetchOfficialOpenApiJson(config = createDefaultConfig()) {
 
   let downloadResponse;
   try {
-    downloadResponse = await fetch(downloadUrl);
+    downloadResponse = await fetch(downloadUrl, { signal: AbortSignal.timeout(DEFAULT_FETCH_TIMEOUT_MS) });
   } catch (error) {
     throw new DownloadError(`Unable to download official OpenAPI JSON ${downloadUrl}: ${error.message}`, error);
   }
@@ -504,7 +520,7 @@ async function getLiveOpenApiUrlFromNetwork(config = createDefaultConfig()) {
 
   let pageResponse;
   try {
-    pageResponse = await fetch(pageUrl);
+    pageResponse = await fetch(pageUrl, { signal: AbortSignal.timeout(DEFAULT_FETCH_TIMEOUT_MS) });
   } catch (error) {
     throw new DownloadError(`Unable to fetch official OpenAPI page ${pageUrl}: ${error.message}`, error);
   }
@@ -670,6 +686,7 @@ if (require.main === module) {
 
 module.exports = {
   DEFAULT_CONFIG_PATH,
+  DEFAULT_FETCH_TIMEOUT_MS,
   DownloadError,
   UsageError,
   collectOpenApiOperations,
@@ -687,4 +704,5 @@ module.exports = {
   normalizeOpenApiPath,
   parseArgs,
   resolveDownloadButtonUrl,
+  schemaPropertyNames,
 };

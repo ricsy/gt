@@ -1,6 +1,8 @@
 package main
 
 import (
+	"go/ast"
+	"go/token"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -156,6 +158,70 @@ func (c *Client) CallMulti(second response.SecondRequest) error {
 
 	if !reflect.DeepEqual(got, expected) {
 		t.Fatalf("endpoint bindings mismatch:\ngot:  %#v\nwant: %#v", got, expected)
+	}
+}
+
+func TestParameterNameStructTagEscapingAndFallback(t *testing.T) {
+	tagKeys := []string{"url", "form", "query", "json"}
+
+	cases := []struct {
+		name      string
+		fieldName string
+		tagLit    string
+		wantName  string
+		wantTags  []string
+	}{
+		{
+			name:      "escaped trailing backslash before next tag",
+			fieldName: "IssueTitle",
+			tagLit:    "`desc:\"escaped \\\"quote\\\" and \\\\\" json:\"issue_title,omitempty\"`",
+			wantName:  "issue_title",
+			wantTags:  []string{"json:issue_title"},
+		},
+		{
+			name:      "escaped quote inside value does not hide subsequent key",
+			fieldName: "BranchName",
+			tagLit:    "`doc:\"say \\\"hi\\\"\" query:\"branch_name\" json:\"ignored\"`",
+			wantName:  "branch_name",
+			wantTags:  []string{"query:branch_name"},
+		},
+		{
+			name:      "skip dash and empty name option to fall through to next key",
+			fieldName: "PerPage",
+			tagLit:    "`url:\"-\" form:\",omitempty\" json:\"per_page,omitempty\"`",
+			wantName:  "per_page",
+			wantTags:  []string{"json:per_page"},
+		},
+		{
+			name:      "all ignored falls back to snake_case",
+			fieldName: "AccessToken",
+			tagLit:    "`json:\"-\"`",
+			wantName:  "access_token",
+			wantTags:  nil,
+		},
+		{
+			name:      "nil tag falls back to snake_case",
+			fieldName: "CreatedAt",
+			tagLit:    "",
+			wantName:  "created_at",
+			wantTags:  nil,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var tag *ast.BasicLit
+			if tc.tagLit != "" {
+				tag = &ast.BasicLit{Kind: token.STRING, Value: tc.tagLit}
+			}
+			gotName, gotTags := parameterName(tc.fieldName, tag, tagKeys, "snake_case")
+			if gotName != tc.wantName {
+				t.Fatalf("parameterName() name = %q, want %q", gotName, tc.wantName)
+			}
+			if !reflect.DeepEqual(gotTags, tc.wantTags) {
+				t.Fatalf("parameterName() tags = %#v, want %#v", gotTags, tc.wantTags)
+			}
+		})
 	}
 }
 

@@ -1,7 +1,6 @@
 package label
 
 import (
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -10,21 +9,18 @@ import (
 	"testing"
 
 	cobraadapter "github.com/ricsy/command-surface-go/adapter/cobra"
-	"github.com/ricsy/gt/internal/cmdruntime"
 	"github.com/ricsy/gt/internal/cmdtest"
 )
 
-func labelGroups() []cobraadapter.Group {
-	return []cobraadapter.Group{
-		{Path: []string{"label"}, Short: "Manage labels", RunHelp: true},
-		{Path: []string{"label", "issue"}, Short: "Manage issue labels", RunHelp: true},
-		{Path: []string{"label", "project"}, Short: "Manage project labels", RunHelp: true},
-		{Path: []string{"label", "enterprise"}, Short: "Manage enterprise labels", RunHelp: true},
-	}
+var labelTestGroups = []cobraadapter.Group{
+	cmdtest.NewGroup("Manage labels", "label"),
+	cmdtest.NewGroup("Manage issue labels", "label", "issue"),
+	cmdtest.NewGroup("Manage project labels", "label", "project"),
+	cmdtest.NewGroup("Manage enterprise labels", "label", "enterprise"),
 }
 
 func TestLabelSurfaceCommandsAndFlags(t *testing.T) {
-	_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), labelGroups()...)
+	_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), labelTestGroups...)
 
 	cmdtest.AssertFlagsExist(t, cmdtest.FindSubcommand(t, root, "label", "list"), "owner", "repo", "fields")
 	cmdtest.AssertFlagsExist(t, cmdtest.FindSubcommand(t, root, "label", "view"), "owner", "repo")
@@ -56,94 +52,54 @@ func TestSplitLabelNames(t *testing.T) {
 }
 
 func TestLabelExecutionContracts(t *testing.T) {
-	cases := []struct {
-		name        string
-		args        []string
-		handler     cmdtest.RoundTripFunc
-		wantOut     []string
-		wantErrText string
-	}{
+	cases := []cmdtest.ExecutionContractCase{
 		{
-			name: "repo label list [tc-008-1]",
-			args: []string{"label", "list", "--owner", "gitee", "--repo", "demo"},
-			handler: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodGet || req.URL.Path != "/api/v5/repos/gitee/demo/labels" {
-					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-				}
-				return cmdtest.JSONResponse(http.StatusOK, `[{"id":1,"name":"bug","color":"ff0000"}]`), nil
-			},
-			wantOut: []string{"bug [ff0000]"},
+			Name:    "repo label list [tc-008-1]",
+			Args:    []string{"label", "list", "--owner", "gitee", "--repo", "demo"},
+			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/repos/gitee/demo/labels", http.StatusOK, `[{"id":1,"name":"bug","color":"ff0000"}]`),
+			WantOut: []string{"bug [ff0000]"},
 		},
 		{
-			name: "repo label list empty [tc-008-3]",
-			args: []string{"label", "list", "--owner", "gitee", "--repo", "demo"},
-			handler: func(req *http.Request) (*http.Response, error) {
-				return cmdtest.JSONResponse(http.StatusOK, `[]`), nil
-			},
-			wantOut: []string{"No labels found"},
+			Name:    "repo label list empty [tc-008-3]",
+			Args:    []string{"label", "list", "--owner", "gitee", "--repo", "demo"},
+			Handler: cmdtest.StatusJSONHandler(http.StatusOK, `[]`),
+			WantOut: []string{"No labels found"},
 		},
 		{
-			name: "repo label view [tc-008-1]",
-			args: []string{"label", "view", "bug", "--owner", "gitee", "--repo", "demo"},
-			handler: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodGet || req.URL.Path != "/api/v5/repos/gitee/demo/labels/bug" {
-					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-				}
-				return cmdtest.JSONResponse(http.StatusOK, `{"id":1,"name":"bug","color":"ff0000","url":"https://gitee.com/gitee/demo/labels/bug"}`), nil
-			},
-			wantOut: []string{"Name: bug", "Color: ff0000", "ID: 1", "URL: https://gitee.com/gitee/demo/labels/bug"},
+			Name:    "repo label view [tc-008-1]",
+			Args:    []string{"label", "view", "bug", "--owner", "gitee", "--repo", "demo"},
+			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/repos/gitee/demo/labels/bug", http.StatusOK, `{"id":1,"name":"bug","color":"ff0000","url":"https://gitee.com/gitee/demo/labels/bug"}`),
+			WantOut: []string{"Name: bug", "Color: ff0000", "ID: 1", "URL: https://gitee.com/gitee/demo/labels/bug"},
 		},
 		{
-			name: "repo label create [tc-008-1]",
-			args: []string{"label", "create", "--owner", "gitee", "--repo", "demo", "--name", "bug", "--color", "ff0000"},
-			handler: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodPost || req.URL.Path != "/api/v5/repos/gitee/demo/labels" {
-					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-				}
-				return cmdtest.JSONResponse(http.StatusCreated, `{"id":1,"name":"bug","color":"ff0000"}`), nil
-			},
-			wantOut: []string{"Label created: bug [ff0000]"},
+			Name:    "repo label create [tc-008-1]",
+			Args:    []string{"label", "create", "--owner", "gitee", "--repo", "demo", "--name", "bug", "--color", "ff0000"},
+			Handler: cmdtest.StaticJSONHandler(t, http.MethodPost, "/api/v5/repos/gitee/demo/labels", http.StatusCreated, `{"id":1,"name":"bug","color":"ff0000"}`),
+			WantOut: []string{"Label created: bug [ff0000]"},
 		},
 		{
-			name: "repo label update [tc-008-1]",
-			args: []string{"label", "update", "bug", "--owner", "gitee", "--repo", "demo", "--new-name", "feature", "--new-color", "00ff00"},
-			handler: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodPatch || req.URL.Path != "/api/v5/repos/gitee/demo/labels/bug" {
-					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-				}
-				return cmdtest.JSONResponse(http.StatusOK, `{"id":1,"name":"feature","color":"00ff00"}`), nil
-			},
-			wantOut: []string{"Label updated: feature [00ff00]"},
+			Name:    "repo label update [tc-008-1]",
+			Args:    []string{"label", "update", "bug", "--owner", "gitee", "--repo", "demo", "--new-name", "feature", "--new-color", "00ff00"},
+			Handler: cmdtest.StaticJSONHandler(t, http.MethodPatch, "/api/v5/repos/gitee/demo/labels/bug", http.StatusOK, `{"id":1,"name":"feature","color":"00ff00"}`),
+			WantOut: []string{"Label updated: feature [00ff00]"},
 		},
 		{
-			name: "repo label delete [tc-008-1]",
-			args: []string{"label", "delete", "bug", "--owner", "gitee", "--repo", "demo"},
-			handler: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodDelete || req.URL.Path != "/api/v5/repos/gitee/demo/labels/bug" {
-					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-				}
-				return cmdtest.JSONResponse(http.StatusNoContent, ""), nil
-			},
-			wantOut: []string{"Label bug deleted"},
+			Name:    "repo label delete [tc-008-1]",
+			Args:    []string{"label", "delete", "bug", "--owner", "gitee", "--repo", "demo"},
+			Handler: cmdtest.StaticJSONHandler(t, http.MethodDelete, "/api/v5/repos/gitee/demo/labels/bug", http.StatusNoContent, ""),
+			WantOut: []string{"Label bug deleted"},
 		},
 		{
-			name: "issue label list [tc-008-1]",
-			args: []string{"label", "issue", "list", "I123", "--owner", "gitee", "--repo", "demo"},
-			handler: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodGet || req.URL.Path != "/api/v5/repos/gitee/demo/issues/I123/labels" {
-					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-				}
-				return cmdtest.JSONResponse(http.StatusOK, `[{"id":2,"name":"docs","color":"0000ff"}]`), nil
-			},
-			wantOut: []string{"docs [0000ff]"},
+			Name:    "issue label list [tc-008-1]",
+			Args:    []string{"label", "issue", "list", "I123", "--owner", "gitee", "--repo", "demo"},
+			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/repos/gitee/demo/issues/I123/labels", http.StatusOK, `[{"id":2,"name":"docs","color":"0000ff"}]`),
+			WantOut: []string{"docs [0000ff]"},
 		},
 		{
-			name: "issue label add splits comma-separated names [tc-008-3]",
-			args: []string{"label", "issue", "add", "I123", "--owner", "gitee", "--repo", "demo", "--names", "bug,docs"},
-			handler: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodPost || req.URL.Path != "/api/v5/repos/gitee/demo/issues/I123/labels" {
-					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-				}
+			Name: "issue label add splits comma-separated names [tc-008-3]",
+			Args: []string{"label", "issue", "add", "I123", "--owner", "gitee", "--repo", "demo", "--names", "bug,docs"},
+			Handler: func(req *http.Request) (*http.Response, error) {
+				cmdtest.AssertRequest(t, req, http.MethodPost, "/api/v5/repos/gitee/demo/issues/I123/labels")
 				raw, err := io.ReadAll(req.Body)
 				if err != nil {
 					t.Fatalf("read body: %v", err)
@@ -157,159 +113,77 @@ func TestLabelExecutionContracts(t *testing.T) {
 				}
 				return cmdtest.JSONResponse(http.StatusCreated, `[{"name":"bug"},{"name":"docs"}]`), nil
 			},
-			wantOut: []string{"Labels added:", "bug", "docs"},
+			WantOut: []string{"Labels added:", "bug", "docs"},
 		},
 		{
-			name: "issue label replace [tc-008-1]",
-			args: []string{"label", "issue", "replace", "I123", "--owner", "gitee", "--repo", "demo", "--names", "feature"},
-			handler: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodPut || req.URL.Path != "/api/v5/repos/gitee/demo/issues/I123/labels" {
-					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-				}
-				return cmdtest.JSONResponse(http.StatusOK, `[{"name":"feature"}]`), nil
-			},
-			wantOut: []string{"Labels replaced:", "feature"},
+			Name:    "issue label replace [tc-008-1]",
+			Args:    []string{"label", "issue", "replace", "I123", "--owner", "gitee", "--repo", "demo", "--names", "feature"},
+			Handler: cmdtest.StaticJSONHandler(t, http.MethodPut, "/api/v5/repos/gitee/demo/issues/I123/labels", http.StatusOK, `[{"name":"feature"}]`),
+			WantOut: []string{"Labels replaced:", "feature"},
 		},
 		{
-			name: "issue label remove-all [tc-008-1]",
-			args: []string{"label", "issue", "remove-all", "I123", "--owner", "gitee", "--repo", "demo"},
-			handler: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodDelete || req.URL.Path != "/api/v5/repos/gitee/demo/issues/I123/labels" {
-					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-				}
-				return cmdtest.JSONResponse(http.StatusNoContent, ""), nil
-			},
-			wantOut: []string{"All labels removed from issue #I123"},
+			Name:    "issue label remove-all [tc-008-1]",
+			Args:    []string{"label", "issue", "remove-all", "I123", "--owner", "gitee", "--repo", "demo"},
+			Handler: cmdtest.StaticJSONHandler(t, http.MethodDelete, "/api/v5/repos/gitee/demo/issues/I123/labels", http.StatusNoContent, ""),
+			WantOut: []string{"All labels removed from issue #I123"},
 		},
 		{
-			name: "issue label remove single [tc-008-1]",
-			args: []string{"label", "issue", "remove", "I123", "bug", "--owner", "gitee", "--repo", "demo"},
-			handler: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodDelete || req.URL.Path != "/api/v5/repos/gitee/demo/issues/I123/labels/bug" {
-					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-				}
-				return cmdtest.JSONResponse(http.StatusNoContent, ""), nil
-			},
-			wantOut: []string{"Label 'bug' removed from issue #I123"},
+			Name:    "issue label remove single [tc-008-1]",
+			Args:    []string{"label", "issue", "remove", "I123", "bug", "--owner", "gitee", "--repo", "demo"},
+			Handler: cmdtest.StaticJSONHandler(t, http.MethodDelete, "/api/v5/repos/gitee/demo/issues/I123/labels/bug", http.StatusNoContent, ""),
+			WantOut: []string{"Label 'bug' removed from issue #I123"},
 		},
 		{
-			name: "project label list [tc-008-1]",
-			args: []string{"label", "project", "list", "--owner", "gitee", "--repo", "demo"},
-			handler: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodGet || req.URL.Path != "/api/v5/repos/gitee/demo/project_labels" {
-					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-				}
-				return cmdtest.JSONResponse(http.StatusOK, `[{"id":10,"name":"backend"}]`), nil
-			},
-			wantOut: []string{"backend (id: 10)"},
+			Name:    "project label list [tc-008-1]",
+			Args:    []string{"label", "project", "list", "--owner", "gitee", "--repo", "demo"},
+			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/repos/gitee/demo/project_labels", http.StatusOK, `[{"id":10,"name":"backend"}]`),
+			WantOut: []string{"backend (id: 10)"},
 		},
 		{
-			name: "project label list empty [tc-008-3]",
-			args: []string{"label", "project", "list", "--owner", "gitee", "--repo", "demo"},
-			handler: func(req *http.Request) (*http.Response, error) {
-				return cmdtest.JSONResponse(http.StatusOK, `[]`), nil
-			},
-			wantOut: []string{"No project labels found"},
+			Name:    "project label list empty [tc-008-3]",
+			Args:    []string{"label", "project", "list", "--owner", "gitee", "--repo", "demo"},
+			Handler: cmdtest.StatusJSONHandler(http.StatusOK, `[]`),
+			WantOut: []string{"No project labels found"},
 		},
 		{
-			name: "project label add [tc-008-1]",
-			args: []string{"label", "project", "add", "--owner", "gitee", "--repo", "demo", "--names", "backend"},
-			handler: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodPost || req.URL.Path != "/api/v5/repos/gitee/demo/project_labels" {
-					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-				}
-				return cmdtest.JSONResponse(http.StatusCreated, `[{"id":10,"name":"backend"}]`), nil
-			},
-			wantOut: []string{"Labels added:", "backend (id: 10)"},
+			Name:    "project label add [tc-008-1]",
+			Args:    []string{"label", "project", "add", "--owner", "gitee", "--repo", "demo", "--names", "backend"},
+			Handler: cmdtest.StaticJSONHandler(t, http.MethodPost, "/api/v5/repos/gitee/demo/project_labels", http.StatusCreated, `[{"id":10,"name":"backend"}]`),
+			WantOut: []string{"Labels added:", "backend (id: 10)"},
 		},
 		{
-			name: "project label replace [tc-008-1]",
-			args: []string{"label", "project", "replace", "--owner", "gitee", "--repo", "demo", "--names", "api"},
-			handler: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodPut || req.URL.Path != "/api/v5/repos/gitee/demo/project_labels" {
-					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-				}
-				return cmdtest.JSONResponse(http.StatusOK, `[{"id":11,"name":"api"}]`), nil
-			},
-			wantOut: []string{"Labels replaced:", "api (id: 11)"},
+			Name:    "project label replace [tc-008-1]",
+			Args:    []string{"label", "project", "replace", "--owner", "gitee", "--repo", "demo", "--names", "api"},
+			Handler: cmdtest.StaticJSONHandler(t, http.MethodPut, "/api/v5/repos/gitee/demo/project_labels", http.StatusOK, `[{"id":11,"name":"api"}]`),
+			WantOut: []string{"Labels replaced:", "api (id: 11)"},
 		},
 		{
-			name: "project label remove [tc-008-1]",
-			args: []string{"label", "project", "remove", "--owner", "gitee", "--repo", "demo", "--names", "api"},
-			handler: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodDelete || req.URL.Path != "/api/v5/repos/gitee/demo/project_labels" {
-					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-				}
-				return cmdtest.JSONResponse(http.StatusNoContent, ""), nil
-			},
-			wantOut: []string{"Labels removed"},
+			Name:    "project label remove [tc-008-1]",
+			Args:    []string{"label", "project", "remove", "--owner", "gitee", "--repo", "demo", "--names", "api"},
+			Handler: cmdtest.StaticJSONHandler(t, http.MethodDelete, "/api/v5/repos/gitee/demo/project_labels", http.StatusNoContent, ""),
+			WantOut: []string{"Labels removed"},
 		},
 		{
-			name: "enterprise label list [tc-008-1]",
-			args: []string{"label", "enterprise", "list", "--enterprise", "gitee"},
-			handler: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodGet || req.URL.Path != "/api/v5/enterprises/gitee/labels" {
-					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-				}
-				return cmdtest.JSONResponse(http.StatusOK, `[{"id":20,"name":"security","color":"112233"}]`), nil
-			},
-			wantOut: []string{"security [112233]"},
+			Name:    "enterprise label list [tc-008-1]",
+			Args:    []string{"label", "enterprise", "list", "--enterprise", "gitee"},
+			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/enterprises/gitee/labels", http.StatusOK, `[{"id":20,"name":"security","color":"112233"}]`),
+			WantOut: []string{"security [112233]"},
 		},
 		{
-			name: "enterprise label view [tc-008-1]",
-			args: []string{"label", "enterprise", "view", "security", "--enterprise", "gitee"},
-			handler: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodGet || req.URL.Path != "/api/v5/enterprises/gitee/labels/security" {
-					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-				}
-				return cmdtest.JSONResponse(http.StatusOK, `{"id":20,"name":"security","color":"112233"}`), nil
-			},
-			wantOut: []string{"Name: security", "Color: 112233", "ID: 20"},
+			Name:    "enterprise label view [tc-008-1]",
+			Args:    []string{"label", "enterprise", "view", "security", "--enterprise", "gitee"},
+			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/enterprises/gitee/labels/security", http.StatusOK, `{"id":20,"name":"security","color":"112233"}`),
+			WantOut: []string{"Name: security", "Color: 112233", "ID: 20"},
 		},
 		{
-			name: "API error propagates [tc-008-4]",
-			args: []string{"label", "enterprise", "list", "--enterprise", "gitee"},
-			handler: func(req *http.Request) (*http.Response, error) {
-				return cmdtest.JSONResponse(http.StatusForbidden, `{"message":"forbidden"}`), nil
-			},
-			wantErrText: "failed to list enterprise labels",
+			Name:        "API error propagates [tc-008-4]",
+			Args:        []string{"label", "enterprise", "list", "--enterprise", "gitee"},
+			Handler:     cmdtest.StatusJSONHandler(http.StatusForbidden, `{"message":"forbidden"}`),
+			WantErrText: "failed to list enterprise labels",
 		},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			cmdtest.StubCommandHTTPClient(t, tc.handler)
-			_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), labelGroups()...)
-			stdout, _, err := cmdtest.ExecuteCommand(root, tc.args...)
-
-			if tc.wantErrText != "" {
-				if err == nil {
-					t.Fatalf("Execute() error = nil, want %q", tc.wantErrText)
-				}
-				if rendered := cmdtest.RenderCLIError(err); !strings.Contains(rendered, tc.wantErrText) {
-					t.Fatalf("Execute() error = %q, want substring %q", rendered, tc.wantErrText)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("Execute() unexpected error: %v (%s)", err, cmdtest.RenderCLIError(err))
-			}
-			for _, sub := range tc.wantOut {
-				if !strings.Contains(stdout, sub) {
-					t.Fatalf("stdout = %q, want substring %q", stdout, sub)
-				}
-			}
-		})
-	}
-}
-
-func stubNoGitWorkTree(t *testing.T) {
-	t.Helper()
-	orig := cmdruntime.GitIsInsideWorkTree
-	cmdruntime.GitIsInsideWorkTree = func(context.Context) (bool, error) { return false, nil }
-	t.Cleanup(func() {
-		cmdruntime.GitIsInsideWorkTree = orig
-	})
+	cmdtest.RunExecutionContracts(t, SurfaceDeclarations(), labelTestGroups, cases)
 }
 
 func TestLabelOwnerRepoResolutionScopeAndProjection(t *testing.T) {
@@ -320,7 +194,7 @@ func TestLabelOwnerRepoResolutionScopeAndProjection(t *testing.T) {
 			}
 			return cmdtest.JSONResponse(http.StatusOK, `[{"id":1,"name":"bug","color":"ff0000"}]`), nil
 		})
-		_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), labelGroups()...)
+		_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), labelTestGroups...)
 		stdout, _, err := cmdtest.ExecuteCommand(root, "label", "list", "--repo", "gitee/demo")
 		if err != nil {
 			t.Fatalf("Execute() error: %v (%s)", err, cmdtest.RenderCLIError(err))
@@ -337,7 +211,7 @@ func TestLabelOwnerRepoResolutionScopeAndProjection(t *testing.T) {
 			}
 			return cmdtest.JSONResponse(http.StatusOK, `[{"id":1,"name":"bug","color":"ff0000"}]`), nil
 		})
-		_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), labelGroups()...)
+		_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), labelTestGroups...)
 		stdout, _, err := cmdtest.ExecuteCommand(root, "label", "list", "-o", "gitee", "-r", "demo")
 		if err != nil {
 			t.Fatalf("Execute() error: %v (%s)", err, cmdtest.RenderCLIError(err))
@@ -348,7 +222,7 @@ func TestLabelOwnerRepoResolutionScopeAndProjection(t *testing.T) {
 	})
 
 	t.Run("dry-run plan summary formats --repo owner/repo cleanly", func(t *testing.T) {
-		_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), labelGroups()...)
+		_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), labelTestGroups...)
 		stdout, _, err := cmdtest.ExecuteCommand(root, "label", "create", "--repo", "gitee/demo", "--name", "bug", "--color", "ff0000", "--dry-run")
 		if err != nil {
 			t.Fatalf("Execute() error: %v (%s)", err, cmdtest.RenderCLIError(err))
@@ -359,13 +233,13 @@ func TestLabelOwnerRepoResolutionScopeAndProjection(t *testing.T) {
 	})
 
 	t.Run("missing repo context fails with unified error and zero HTTP calls", func(t *testing.T) {
-		stubNoGitWorkTree(t)
+		cmdtest.StubNoGitWorkTree(t)
 		called := false
 		cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
 			called = true
 			return nil, nil
 		})
-		_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), labelGroups()...)
+		_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), labelTestGroups...)
 		_, _, err := cmdtest.ExecuteCommand(root, "label", "list")
 		if err == nil || !strings.Contains(cmdtest.RenderCLIError(err), "repo is required") {
 			t.Fatalf("expected repo is required error, got %v (%s)", err, cmdtest.RenderCLIError(err))
@@ -388,7 +262,7 @@ func TestLabelOwnerRepoResolutionScopeAndProjection(t *testing.T) {
 				})
 				t.Setenv("GT_REPO_SCOPE_MODE", "org")
 				t.Setenv("GT_REPO_SCOPE_NAMESPACE", "gitee")
-				_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), labelGroups()...)
+				_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), labelTestGroups...)
 				_, _, err := cmdtest.ExecuteCommand(root, args...)
 				if err == nil || !strings.Contains(cmdtest.RenderCLIError(err), "outside the active scope") {
 					t.Fatalf("expected repo scope error, got %v (%s)", err, cmdtest.RenderCLIError(err))
@@ -406,7 +280,7 @@ func TestLabelOwnerRepoResolutionScopeAndProjection(t *testing.T) {
 			cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
 				return cmdtest.JSONResponse(http.StatusOK, body), nil
 			})
-			_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), labelGroups()...)
+			_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), labelTestGroups...)
 			args := append([]string{"label", "list", "--repo", "gitee/demo", "--fields", "name,color"}, formatArgs...)
 			stdout, _, err := cmdtest.ExecuteCommand(root, args...)
 			if err != nil {
@@ -424,7 +298,7 @@ func TestLabelOwnerRepoResolutionScopeAndProjection(t *testing.T) {
 		cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
 			return cmdtest.JSONResponse(http.StatusOK, body), nil
 		})
-		_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), labelGroups()...)
+		_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), labelTestGroups...)
 		stdout, _, err := cmdtest.ExecuteCommand(root, "label", "list", "--repo", "gitee/demo", "--fields", "name")
 		if err != nil {
 			t.Fatalf("text mode Execute() error: %v (%s)", err, cmdtest.RenderCLIError(err))
@@ -438,7 +312,7 @@ func TestLabelOwnerRepoResolutionScopeAndProjection(t *testing.T) {
 		cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
 			return cmdtest.JSONResponse(http.StatusOK, `[{"id":1,"name":"bug","color":"ff0000"}]`), nil
 		})
-		_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), labelGroups()...)
+		_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), labelTestGroups...)
 		_, _, err := cmdtest.ExecuteCommand(root, "label", "list", "--repo", "gitee/demo", "--fields", "no_such_field", "--json")
 		if err == nil || !strings.Contains(cmdtest.RenderCLIError(err), "available fields:") {
 			t.Fatalf("expected unknown fields error, got %v (%s)", err, cmdtest.RenderCLIError(err))
@@ -449,7 +323,7 @@ func TestLabelOwnerRepoResolutionScopeAndProjection(t *testing.T) {
 			called = true
 			return nil, nil
 		})
-		_, root2 := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), labelGroups()...)
+		_, root2 := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), labelTestGroups...)
 		_, _, err = cmdtest.ExecuteCommand(root2, "label", "list", "--repo", "gitee/demo", "--fields", "name, ,color", "--json")
 		if err == nil || !strings.Contains(cmdtest.RenderCLIError(err), "empty field name") {
 			t.Fatalf("expected invalid --fields error, got %v (%s)", err, cmdtest.RenderCLIError(err))
@@ -503,7 +377,7 @@ func TestLabelOwnerRepoResolutionScopeAndProjection(t *testing.T) {
 					t.Setenv("GT_REPO_SCOPE_MODE", tc.scopeMode)
 					t.Setenv("GT_REPO_SCOPE_NAMESPACE", tc.scopeNS)
 				}
-				_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), labelGroups()...)
+				_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), labelTestGroups...)
 				_, _, err := cmdtest.ExecuteCommand(root, tc.args...)
 				if err == nil || !strings.Contains(cmdtest.RenderCLIError(err), tc.wantErrText) {
 					t.Fatalf("expected error containing %q, got %v (%s)", tc.wantErrText, err, cmdtest.RenderCLIError(err))
@@ -519,7 +393,7 @@ func TestLabelOwnerRepoResolutionScopeAndProjection(t *testing.T) {
 		cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
 			return cmdtest.JSONResponse(http.StatusOK, `null`), nil
 		})
-		_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), labelGroups()...)
+		_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), labelTestGroups...)
 		stdout, _, err := cmdtest.ExecuteCommand(root, "label", "list", "--repo", "gitee/demo", "--json")
 		if err != nil {
 			t.Fatalf("Execute() error: %v (%s)", err, cmdtest.RenderCLIError(err))

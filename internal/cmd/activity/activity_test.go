@@ -14,12 +14,6 @@ import (
 	"github.com/ricsy/gt/internal/cmdtest"
 )
 
-type roundTripFunc func(*http.Request) (*http.Response, error)
-
-func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
-	return f(req)
-}
-
 func buildActivityTestGroup(t *testing.T) cobraadapter.Group {
 	t.Helper()
 	return cobraadapter.Group{Path: []string{"activity"}, Short: "Manage activity events and watches", RunHelp: true}
@@ -149,7 +143,7 @@ func TestActivityPaginationValidationAndQueryMapping(t *testing.T) {
 			httpCalled := false
 			cmdruntime.NewCommandHTTPClient = func() *http.Client {
 				return &http.Client{
-					Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+					Transport: cmdtest.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 						httpCalled = true
 						if req.Method != http.MethodGet || req.URL.Path != tc.wantPath || req.URL.RawQuery != tc.wantQuery {
 							t.Fatalf("got %s %s?%s, want GET %s?%s", req.Method, req.URL.Path, req.URL.RawQuery, tc.wantPath, tc.wantQuery)
@@ -195,153 +189,66 @@ func TestActivityPaginationValidationAndQueryMapping(t *testing.T) {
 }
 
 func TestActivityExecutionContracts(t *testing.T) {
-	cases := []struct {
-		name        string
-		args        []string
-		handler     cmdtest.RoundTripFunc
-		wantCalled  bool
-		wantOut     []string
-		wantErrText string
-	}{
+	cases := []cmdtest.ExecutionContractCase{
 		{
-			name:       "events network for repo [tc-008-5]",
-			args:       []string{"activity", "events", "--repo", "gitee/demo", "--network", "--per-page", "10"},
-			wantCalled: true,
-			handler: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodGet || req.URL.Path != "/api/v5/networks/gitee/demo/events" {
-					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-				}
-				return cmdtest.JSONResponse(http.StatusOK, `[{"id":"11","type":"PushEvent","created_at":"2026-01-01"}]`), nil
-			},
-			wantOut: []string{"11\tPushEvent\t2026-01-01"},
+			Name:    "events network for repo [tc-008-5]",
+			Args:    []string{"activity", "events", "--repo", "gitee/demo", "--network", "--per-page", "10"},
+			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/networks/gitee/demo/events", http.StatusOK, `[{"id":"11","type":"PushEvent","created_at":"2026-01-01"}]`),
+			WantOut: []string{"11\tPushEvent\t2026-01-01"},
 		},
 		{
-			name:       "events for org [tc-008-5]",
-			args:       []string{"activity", "events", "--org", "gitee"},
-			wantCalled: true,
-			handler: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodGet || req.URL.Path != "/api/v5/orgs/gitee/events" {
-					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-				}
-				return cmdtest.JSONResponse(http.StatusOK, `[{"id":"12","type":"CreateEvent","created_at":"2026-01-02"}]`), nil
-			},
-			wantOut: []string{"12\tCreateEvent\t2026-01-02"},
+			Name:    "events for org [tc-008-5]",
+			Args:    []string{"activity", "events", "--org", "gitee"},
+			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/orgs/gitee/events", http.StatusOK, `[{"id":"12","type":"CreateEvent","created_at":"2026-01-02"}]`),
+			WantOut: []string{"12\tCreateEvent\t2026-01-02"},
 		},
 		{
-			name:       "events for user public [tc-008-5]",
-			args:       []string{"activity", "events", "alice", "--public"},
-			wantCalled: true,
-			handler: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodGet || req.URL.Path != "/api/v5/users/alice/events/public" {
-					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-				}
-				return cmdtest.JSONResponse(http.StatusOK, `[{"id":"13","type":"WatchEvent","created_at":"2026-01-03"}]`), nil
-			},
-			wantOut: []string{"13\tWatchEvent\t2026-01-03"},
+			Name:    "events for user public [tc-008-5]",
+			Args:    []string{"activity", "events", "alice", "--public"},
+			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/users/alice/events/public", http.StatusOK, `[{"id":"13","type":"WatchEvent","created_at":"2026-01-03"}]`),
+			WantOut: []string{"13\tWatchEvent\t2026-01-03"},
 		},
 		{
-			name:       "events for user received [tc-008-5]",
-			args:       []string{"activity", "events", "alice", "--received"},
-			wantCalled: true,
-			handler: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodGet || req.URL.Path != "/api/v5/users/alice/received_events" {
-					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-				}
-				return cmdtest.JSONResponse(http.StatusOK, `[{"id":"14","type":"ForkEvent","created_at":"2026-01-04"}]`), nil
-			},
-			wantOut: []string{"14\tForkEvent\t2026-01-04"},
+			Name:    "events for user received [tc-008-5]",
+			Args:    []string{"activity", "events", "alice", "--received"},
+			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/users/alice/received_events", http.StatusOK, `[{"id":"14","type":"ForkEvent","created_at":"2026-01-04"}]`),
+			WantOut: []string{"14\tForkEvent\t2026-01-04"},
 		},
 		{
-			name:        "events without target fails before request [tc-008-2]",
-			args:        []string{"activity", "events"},
-			wantCalled:  false,
-			wantErrText: "specify [username], --repo, or --org",
+			Name:        "events without target fails before request [tc-008-2]",
+			Args:        []string{"activity", "events"},
+			WantErrText: "specify [username], --repo, or --org",
 		},
 		{
-			name:       "watch repo [tc-008-5]",
-			args:       []string{"activity", "watch", "repo", "--repo", "gitee/demo"},
-			wantCalled: true,
-			handler: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodPut || req.URL.Path != "/api/v5/user/subscriptions/gitee/demo" {
-					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-				}
-				return cmdtest.JSONResponse(http.StatusNoContent, ""), nil
-			},
-			wantOut: []string{"Watching gitee/demo"},
+			Name:    "watch repo [tc-008-5]",
+			Args:    []string{"activity", "watch", "repo", "--repo", "gitee/demo"},
+			Handler: cmdtest.StaticJSONHandler(t, http.MethodPut, "/api/v5/user/subscriptions/gitee/demo", http.StatusNoContent, ""),
+			WantOut: []string{"Watching gitee/demo"},
 		},
 		{
-			name:       "watch unwatch [tc-008-5]",
-			args:       []string{"activity", "watch", "unwatch", "--repo", "gitee/demo"},
-			wantCalled: true,
-			handler: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodDelete || req.URL.Path != "/api/v5/user/subscriptions/gitee/demo" {
-					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-				}
-				return cmdtest.JSONResponse(http.StatusNoContent, ""), nil
-			},
-			wantOut: []string{"Unwatched gitee/demo"},
+			Name:    "watch unwatch [tc-008-5]",
+			Args:    []string{"activity", "watch", "unwatch", "--repo", "gitee/demo"},
+			Handler: cmdtest.StaticJSONHandler(t, http.MethodDelete, "/api/v5/user/subscriptions/gitee/demo", http.StatusNoContent, ""),
+			WantOut: []string{"Unwatched gitee/demo"},
 		},
 		{
-			name:       "subscribers list [tc-008-5]",
-			args:       []string{"activity", "subscribers", "--repo", "gitee/demo", "--page", "1", "--per-page", "10"},
-			wantCalled: true,
-			handler: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodGet || req.URL.Path != "/api/v5/repos/gitee/demo/subscribers" {
-					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-				}
-				return cmdtest.JSONResponse(http.StatusOK, `[{"login":"alice","name":"Alice"}]`), nil
-			},
-			wantOut: []string{"alice\tAlice"},
+			Name:    "subscribers list [tc-008-5]",
+			Args:    []string{"activity", "subscribers", "--repo", "gitee/demo", "--page", "1", "--per-page", "10"},
+			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/repos/gitee/demo/subscribers", http.StatusOK, `[{"login":"alice","name":"Alice"}]`),
+			WantOut: []string{"alice\tAlice"},
 		},
 		{
-			name:       "subscribers API error propagates [tc-008-4]",
-			args:       []string{"activity", "subscribers", "--repo", "gitee/demo"},
-			wantCalled: true,
-			handler: func(req *http.Request) (*http.Response, error) {
-				return cmdtest.JSONResponse(http.StatusInternalServerError, `{"message":"boom"}`), nil
-			},
-			wantErrText: "500",
+			Name:        "subscribers API error propagates [tc-008-4]",
+			Args:        []string{"activity", "subscribers", "--repo", "gitee/demo"},
+			Handler:     cmdtest.StatusJSONHandler(http.StatusInternalServerError, `{"message":"boom"}`),
+			WantErrText: "500",
 		},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			called := false
-			cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
-				called = true
-				if tc.handler == nil {
-					t.Fatalf("unexpected HTTP call: %s %s", req.Method, req.URL.Path)
-				}
-				return tc.handler(req)
-			})
-			_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(),
-				buildActivityTestGroup(t),
-				cobraadapter.Group{Path: []string{"activity", "watch"}, Short: "Manage repository watches", RunHelp: true},
-			)
-			stdout, _, err := cmdtest.ExecuteCommand(root, tc.args...)
-
-			if called != tc.wantCalled {
-				t.Fatalf("http called = %v, want %v", called, tc.wantCalled)
-			}
-			if tc.wantErrText != "" {
-				if err == nil {
-					t.Fatalf("Execute() error = nil, want %q", tc.wantErrText)
-				}
-				if rendered := cmdtest.RenderCLIError(err); !strings.Contains(rendered, tc.wantErrText) {
-					t.Fatalf("Execute() error = %q, want substring %q", rendered, tc.wantErrText)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("Execute() unexpected error: %v (%s)", err, cmdtest.RenderCLIError(err))
-			}
-			for _, sub := range tc.wantOut {
-				if !strings.Contains(stdout, sub) {
-					t.Fatalf("stdout = %q, want substring %q", stdout, sub)
-				}
-			}
-		})
-	}
+	cmdtest.RunExecutionContracts(t, SurfaceDeclarations(), []cobraadapter.Group{
+		buildActivityTestGroup(t),
+		cmdtest.NewGroup("Manage repository watches", "activity", "watch"),
+	}, cases)
 }
 
 func TestActivityWatchListAndEventsEnvelopes(t *testing.T) {

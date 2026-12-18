@@ -2,6 +2,8 @@ package cmdtest
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
@@ -81,4 +83,73 @@ func ExecuteCommand(root *cobra.Command, args ...string) (stdout, stderr string,
 	root.SetArgs(args)
 	err = root.Execute()
 	return outBuf.String(), errBuf.String(), err
+}
+
+// StubNoGitWorkTree 将 Git 工作区检测桩为不在 Git 仓库中，并在测试结束时恢复。
+func StubNoGitWorkTree(t *testing.T) {
+	t.Helper()
+	orig := cmdruntime.GitIsInsideWorkTree
+	cmdruntime.GitIsInsideWorkTree = func(context.Context) (bool, error) { return false, nil }
+	t.Cleanup(func() {
+		cmdruntime.GitIsInsideWorkTree = orig
+	})
+}
+
+// AssertRequest 断言请求方法与路径完全匹配。
+func AssertRequest(t *testing.T, req *http.Request, wantMethod, wantPath string) {
+	t.Helper()
+	if req.Method != wantMethod || req.URL.Path != wantPath {
+		t.Fatalf("unexpected request: %s %s, want %s %s", req.Method, req.URL.Path, wantMethod, wantPath)
+	}
+}
+
+// AssertQuery 断言请求的查询参数包含所有期望键值对。
+func AssertQuery(t *testing.T, req *http.Request, want map[string]string) {
+	t.Helper()
+	q := req.URL.Query()
+	for key, expected := range want {
+		if got := q.Get(key); got != expected {
+			t.Fatalf("query %q = %q, want %q (raw: %s)", key, got, expected, req.URL.RawQuery)
+		}
+	}
+}
+
+// DecodeJSONBody 读取并反序列化 JSON 请求体为 map。
+func DecodeJSONBody(t *testing.T, req *http.Request) map[string]any {
+	t.Helper()
+	raw, err := io.ReadAll(req.Body)
+	if err != nil {
+		t.Fatalf("read body: %v", err)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		t.Fatalf("unmarshal body: %v", err)
+	}
+	return payload
+}
+
+// StaticJSONHandler 返回校验请求方法与路径后响应固定 JSON 的桩处理函数。
+func StaticJSONHandler(t *testing.T, wantMethod, wantPath string, status int, body string) RoundTripFunc {
+	t.Helper()
+	return func(req *http.Request) (*http.Response, error) {
+		AssertRequest(t, req, wantMethod, wantPath)
+		return JSONResponse(status, body), nil
+	}
+}
+
+// QueryJSONHandler 返回校验方法、路径与查询参数后响应固定 JSON 的桩处理函数。
+func QueryJSONHandler(t *testing.T, wantMethod, wantPath string, wantQuery map[string]string, status int, body string) RoundTripFunc {
+	t.Helper()
+	return func(req *http.Request) (*http.Response, error) {
+		AssertRequest(t, req, wantMethod, wantPath)
+		AssertQuery(t, req, wantQuery)
+		return JSONResponse(status, body), nil
+	}
+}
+
+// StatusJSONHandler 返回不校验路径、直接响应固定状态码与 JSON 的桩处理函数。
+func StatusJSONHandler(status int, body string) RoundTripFunc {
+	return func(_ *http.Request) (*http.Response, error) {
+		return JSONResponse(status, body), nil
+	}
 }

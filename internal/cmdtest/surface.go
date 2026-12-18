@@ -3,6 +3,7 @@ package cmdtest
 
 import (
 	"bytes"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -69,5 +70,70 @@ func AssertFlagsExist(t *testing.T, cmd *cobra.Command, names ...string) {
 		if cmd.Flags().Lookup(name) == nil {
 			t.Errorf("command %q missing expected flag --%s", cmd.CommandPath(), name)
 		}
+	}
+}
+
+// NewGroup 构造启用帮助回显的命令分组声明。
+func NewGroup(short string, path ...string) cobraadapter.Group {
+	return cobraadapter.Group{
+		Path:    path,
+		Short:   short,
+		RunHelp: true,
+	}
+}
+
+// AssertContainsAll 断言输出包含所有预期子串。
+func AssertContainsAll(t *testing.T, output string, substrings ...string) {
+	t.Helper()
+	for _, sub := range substrings {
+		if !strings.Contains(output, sub) {
+			t.Fatalf("stdout = %q, want substring %q", output, sub)
+		}
+	}
+}
+
+// ExecutionContractCase 描述单条 CLI 命令执行契约测试用例。
+type ExecutionContractCase struct {
+	Name        string
+	Args        []string
+	Handler     RoundTripFunc
+	WantOut     []string
+	WantErrText string
+}
+
+// RunExecutionContracts 批量执行命令契约用例，并统一校验 HTTP 调用预期、输出子串与渲染错误。
+func RunExecutionContracts(t *testing.T, declarations []surface.Declaration, groups []cobraadapter.Group, cases []ExecutionContractCase) {
+	t.Helper()
+	for _, tc := range cases {
+		t.Run(tc.Name, func(t *testing.T) {
+			called := false
+			StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+				called = true
+				if tc.Handler == nil {
+					t.Fatalf("unexpected HTTP call: %s %s", req.Method, req.URL.Path)
+				}
+				return tc.Handler(req)
+			})
+			_, root := BuildTestSurfaceRoot(t, declarations, groups...)
+			stdout, _, err := ExecuteCommand(root, tc.Args...)
+
+			wantCalled := tc.Handler != nil
+			if called != wantCalled {
+				t.Fatalf("http called = %v, want %v", called, wantCalled)
+			}
+			if tc.WantErrText != "" {
+				if err == nil {
+					t.Fatalf("Execute() error = nil, want %q", tc.WantErrText)
+				}
+				if rendered := RenderCLIError(err); !strings.Contains(rendered, tc.WantErrText) {
+					t.Fatalf("Execute() error = %q, want substring %q", rendered, tc.WantErrText)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Execute() unexpected error: %v (%s)", err, RenderCLIError(err))
+			}
+			AssertContainsAll(t, stdout, tc.WantOut...)
+		})
 	}
 }

@@ -1,29 +1,20 @@
 package check
 
 import (
-	"context"
-	"encoding/json"
-	"io"
 	"net/http"
 	"strings"
 	"testing"
 
 	cobraadapter "github.com/ricsy/command-surface-go/adapter/cobra"
-	"github.com/ricsy/gt/internal/cmdruntime"
 	"github.com/ricsy/gt/internal/cmdtest"
 )
 
-func buildCheckTestRoot(t *testing.T) cobraadapter.Group {
-	t.Helper()
-	return cobraadapter.Group{
-		Path:    []string{"check"},
-		Short:   "Manage check runs",
-		RunHelp: true,
-	}
+var checkTestGroups = []cobraadapter.Group{
+	cmdtest.NewGroup("Manage check runs", "check"),
 }
 
 func TestCheckSubcommandsAndFlags(t *testing.T) {
-	_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), buildCheckTestRoot(t))
+	_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), checkTestGroups...)
 	checkNode := cmdtest.FindSubcommand(t, root, "check")
 	expected := map[string][]string{
 		"create":      {"owner", "repo", "name", "head_sha", "details_url", "status", "output_title", "output_summary", "output_text"},
@@ -42,193 +33,87 @@ func TestCheckSubcommandsAndFlags(t *testing.T) {
 }
 
 func TestCheckExecutionContracts(t *testing.T) {
-	cases := []struct {
-		name        string
-		args        []string
-		handler     cmdtest.RoundTripFunc
-		wantCalled  bool
-		wantOut     []string
-		wantErrText string
-	}{
+	cases := []cmdtest.ExecutionContractCase{
 		{
-			name:       "create check run [tc-008-1]",
-			args:       []string{"check", "create", "--owner", "gitee", "--repo", "demo", "--name", "ci", "--head_sha", "abc123", "--details_url", "https://example.com/ci", "--status", "in_progress", "--output_title", "Build", "--output_summary", "Running", "--output_text", "Logs"},
-			wantCalled: true,
-			handler: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodPost || req.URL.Path != "/api/v5/repos/gitee/demo/check-runs" {
-					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-				}
-				raw, err := io.ReadAll(req.Body)
-				if err != nil {
-					t.Fatalf("read body: %v", err)
-				}
-				var payload map[string]any
-				if err := json.Unmarshal(raw, &payload); err != nil {
-					t.Fatalf("unmarshal body: %v", err)
-				}
+			Name: "create check run [tc-008-1]",
+			Args: []string{"check", "create", "--owner", "gitee", "--repo", "demo", "--name", "ci", "--head_sha", "abc123", "--details_url", "https://example.com/ci", "--status", "in_progress", "--output_title", "Build", "--output_summary", "Running", "--output_text", "Logs"},
+			Handler: func(req *http.Request) (*http.Response, error) {
+				cmdtest.AssertRequest(t, req, http.MethodPost, "/api/v5/repos/gitee/demo/check-runs")
+				payload := cmdtest.DecodeJSONBody(t, req)
 				if payload["name"] != "ci" || payload["head_sha"] != "abc123" || payload["output[title]"] != "Build" || payload["output[summary]"] != "Running" {
 					t.Fatalf("unexpected payload: %v", payload)
 				}
 				return cmdtest.JSONResponse(http.StatusCreated, `{"id":101,"name":"ci","status":"in_progress","head_sha":"abc123"}`), nil
 			},
-			wantOut: []string{"Check run created successfully: #101 ci"},
+			WantOut: []string{"Check run created successfully: #101 ci"},
 		},
 		{
-			name:       "view check run with output [tc-008-1]",
-			args:       []string{"check", "view", "101", "--owner", "gitee", "--repo", "demo"},
-			wantCalled: true,
-			handler: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodGet || req.URL.Path != "/api/v5/repos/gitee/demo/check-runs/101" {
-					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-				}
-				return cmdtest.JSONResponse(http.StatusOK, `{"id":101,"name":"ci","status":"completed","conclusion":"success","head_sha":"abc123","output":{"title":"Build","summary":"All passed"}}`), nil
-			},
-			wantOut: []string{"#101 ci", "Status: completed | Conclusion: success", "Head SHA: abc123", "--- Output ---", "All passed"},
+			Name:    "view check run with output [tc-008-1]",
+			Args:    []string{"check", "view", "101", "--owner", "gitee", "--repo", "demo"},
+			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/repos/gitee/demo/check-runs/101", http.StatusOK, `{"id":101,"name":"ci","status":"completed","conclusion":"success","head_sha":"abc123","output":{"title":"Build","summary":"All passed"}}`),
+			WantOut: []string{"#101 ci", "Status: completed | Conclusion: success", "Head SHA: abc123", "--- Output ---", "All passed"},
 		},
 		{
-			name:        "view rejects non-numeric check run ID [tc-008-2]",
-			args:        []string{"check", "view", "not-a-number", "--owner", "gitee", "--repo", "demo"},
-			wantCalled:  false,
-			wantErrText: "invalid check run ID",
+			Name:        "view rejects non-numeric check run ID [tc-008-2]",
+			Args:        []string{"check", "view", "not-a-number", "--owner", "gitee", "--repo", "demo"},
+			WantErrText: "invalid check run ID",
 		},
 		{
-			name:       "update check run [tc-008-1]",
-			args:       []string{"check", "update", "101", "--owner", "gitee", "--repo", "demo", "--status", "completed", "--conclusion", "success", "--started_at", "2026-01-01T00:00:00Z", "--completed_at", "2026-01-01T00:01:00Z", "--output_title", "Done", "--output_summary", "Green"},
-			wantCalled: true,
-			handler: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodPatch || req.URL.Path != "/api/v5/repos/gitee/demo/check-runs/101" {
-					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-				}
-				raw, err := io.ReadAll(req.Body)
-				if err != nil {
-					t.Fatalf("read body: %v", err)
-				}
-				var payload map[string]any
-				if err := json.Unmarshal(raw, &payload); err != nil {
-					t.Fatalf("unmarshal body: %v", err)
-				}
+			Name: "update check run [tc-008-1]",
+			Args: []string{"check", "update", "101", "--owner", "gitee", "--repo", "demo", "--status", "completed", "--conclusion", "success", "--started_at", "2026-01-01T00:00:00Z", "--completed_at", "2026-01-01T00:01:00Z", "--output_title", "Done", "--output_summary", "Green"},
+			Handler: func(req *http.Request) (*http.Response, error) {
+				cmdtest.AssertRequest(t, req, http.MethodPatch, "/api/v5/repos/gitee/demo/check-runs/101")
+				payload := cmdtest.DecodeJSONBody(t, req)
 				if payload["status"] != "completed" || payload["conclusion"] != "success" || payload["output[summary]"] != "Green" {
 					t.Fatalf("unexpected payload: %v", payload)
 				}
 				return cmdtest.JSONResponse(http.StatusOK, `{"id":101,"name":"ci","status":"completed","conclusion":"success"}`), nil
 			},
-			wantOut: []string{"Check run #101 updated successfully"},
+			WantOut: []string{"Check run #101 updated successfully"},
 		},
 		{
-			name:        "update rejects non-numeric check run ID [tc-008-2]",
-			args:        []string{"check", "update", "abc", "--owner", "gitee", "--repo", "demo", "--status", "completed"},
-			wantCalled:  false,
-			wantErrText: "invalid check run ID",
+			Name:        "update rejects non-numeric check run ID [tc-008-2]",
+			Args:        []string{"check", "update", "abc", "--owner", "gitee", "--repo", "demo", "--status", "completed"},
+			WantErrText: "invalid check run ID",
 		},
 		{
-			name:       "annotations list with pagination [tc-008-1]",
-			args:       []string{"check", "annotations", "101", "--owner", "gitee", "--repo", "demo", "--page", "2", "--per-page", "10"},
-			wantCalled: true,
-			handler: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodGet || req.URL.Path != "/api/v5/repos/gitee/demo/check-runs/101/annotations" {
-					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-				}
-				if q := req.URL.Query(); q.Get("page") != "2" || q.Get("per_page") != "10" {
-					t.Fatalf("unexpected query: %s", req.URL.RawQuery)
-				}
-				return cmdtest.JSONResponse(http.StatusOK, `[{"path":"main.go","start_line":10,"end_line":12,"annotation_level":"warning","message":"unused var"}]`), nil
-			},
-			wantOut: []string{"[warning] main.go:10-12 unused var"},
+			Name:    "annotations list with pagination [tc-008-1]",
+			Args:    []string{"check", "annotations", "101", "--owner", "gitee", "--repo", "demo", "--page", "2", "--per-page", "10"},
+			Handler: cmdtest.QueryJSONHandler(t, http.MethodGet, "/api/v5/repos/gitee/demo/check-runs/101/annotations", map[string]string{"page": "2", "per_page": "10"}, http.StatusOK, `[{"path":"main.go","start_line":10,"end_line":12,"annotation_level":"warning","message":"unused var"}]`),
+			WantOut: []string{"[warning] main.go:10-12 unused var"},
 		},
 		{
-			name:       "annotations empty list renders fallback [tc-008-3]",
-			args:       []string{"check", "annotations", "101", "--owner", "gitee", "--repo", "demo"},
-			wantCalled: true,
-			handler: func(req *http.Request) (*http.Response, error) {
-				return cmdtest.JSONResponse(http.StatusOK, `[]`), nil
-			},
-			wantOut: []string{"No annotations found"},
+			Name:    "annotations empty list renders fallback [tc-008-3]",
+			Args:    []string{"check", "annotations", "101", "--owner", "gitee", "--repo", "demo"},
+			Handler: cmdtest.StatusJSONHandler(http.StatusOK, `[]`),
+			WantOut: []string{"No annotations found"},
 		},
 		{
-			name:        "annotations rejects non-numeric ID [tc-008-2]",
-			args:        []string{"check", "annotations", "bad", "--owner", "gitee", "--repo", "demo"},
-			wantCalled:  false,
-			wantErrText: "invalid check run ID",
+			Name:        "annotations rejects non-numeric ID [tc-008-2]",
+			Args:        []string{"check", "annotations", "bad", "--owner", "gitee", "--repo", "demo"},
+			WantErrText: "invalid check run ID",
 		},
 		{
-			name:       "commits list check runs [tc-008-1]",
-			args:       []string{"check", "commits", "abc123", "--owner", "gitee", "--repo", "demo", "--page", "1", "--per-page", "5"},
-			wantCalled: true,
-			handler: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodGet || req.URL.Path != "/api/v5/repos/gitee/demo/commits/abc123/check-runs" {
-					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-				}
-				if q := req.URL.Query(); q.Get("page") != "1" || q.Get("per_page") != "5" {
-					t.Fatalf("unexpected query: %s", req.URL.RawQuery)
-				}
-				return cmdtest.JSONResponse(http.StatusOK, `{"total_count":1,"check_runs":[{"id":101,"name":"ci","status":"completed","head_sha":"abc123"}]}`), nil
-			},
-			wantOut: []string{"#101 [completed] ci (abc123)"},
+			Name:    "commits list check runs [tc-008-1]",
+			Args:    []string{"check", "commits", "abc123", "--owner", "gitee", "--repo", "demo", "--page", "1", "--per-page", "5"},
+			Handler: cmdtest.QueryJSONHandler(t, http.MethodGet, "/api/v5/repos/gitee/demo/commits/abc123/check-runs", map[string]string{"page": "1", "per_page": "5"}, http.StatusOK, `{"total_count":1,"check_runs":[{"id":101,"name":"ci","status":"completed","head_sha":"abc123"}]}`),
+			WantOut: []string{"#101 [completed] ci (abc123)"},
 		},
 		{
-			name:       "commits empty check runs renders fallback [tc-008-3]",
-			args:       []string{"check", "commits", "abc123", "--owner", "gitee", "--repo", "demo"},
-			wantCalled: true,
-			handler: func(req *http.Request) (*http.Response, error) {
-				return cmdtest.JSONResponse(http.StatusOK, `{"total_count":0,"check_runs":[]}`), nil
-			},
-			wantOut: []string{"No check runs found"},
+			Name:    "commits empty check runs renders fallback [tc-008-3]",
+			Args:    []string{"check", "commits", "abc123", "--owner", "gitee", "--repo", "demo"},
+			Handler: cmdtest.StatusJSONHandler(http.StatusOK, `{"total_count":0,"check_runs":[]}`),
+			WantOut: []string{"No check runs found"},
 		},
 		{
-			name:       "API error propagates wrapped failure [tc-008-4]",
-			args:       []string{"check", "view", "101", "--owner", "gitee", "--repo", "demo"},
-			wantCalled: true,
-			handler: func(req *http.Request) (*http.Response, error) {
-				return cmdtest.JSONResponse(http.StatusNotFound, `{"message":"not found"}`), nil
-			},
-			wantErrText: "failed to get check run",
+			Name:        "API error propagates wrapped failure [tc-008-4]",
+			Args:        []string{"check", "view", "101", "--owner", "gitee", "--repo", "demo"},
+			Handler:     cmdtest.StatusJSONHandler(http.StatusNotFound, `{"message":"not found"}`),
+			WantErrText: "failed to get check run",
 		},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			called := false
-			cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
-				called = true
-				if tc.handler == nil {
-					t.Fatalf("unexpected HTTP call: %s %s", req.Method, req.URL.Path)
-				}
-				return tc.handler(req)
-			})
-			_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), buildCheckTestRoot(t))
-			stdout, _, err := cmdtest.ExecuteCommand(root, tc.args...)
-
-			if called != tc.wantCalled {
-				t.Fatalf("http called = %v, want %v", called, tc.wantCalled)
-			}
-			if tc.wantErrText != "" {
-				if err == nil {
-					t.Fatalf("Execute() error = nil, want %q", tc.wantErrText)
-				}
-				if rendered := cmdtest.RenderCLIError(err); !strings.Contains(rendered, tc.wantErrText) {
-					t.Fatalf("Execute() error = %q, want substring %q", rendered, tc.wantErrText)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("Execute() unexpected error: %v (%s)", err, cmdtest.RenderCLIError(err))
-			}
-			for _, sub := range tc.wantOut {
-				if !strings.Contains(stdout, sub) {
-					t.Fatalf("stdout = %q, want substring %q", stdout, sub)
-				}
-			}
-		})
-	}
-}
-
-func stubNoGitWorkTree(t *testing.T) {
-	t.Helper()
-	orig := cmdruntime.GitIsInsideWorkTree
-	cmdruntime.GitIsInsideWorkTree = func(context.Context) (bool, error) { return false, nil }
-	t.Cleanup(func() {
-		cmdruntime.GitIsInsideWorkTree = orig
-	})
+	cmdtest.RunExecutionContracts(t, SurfaceDeclarations(), checkTestGroups, cases)
 }
 
 func TestCheckOwnerRepoResolutionScopeAndProjection(t *testing.T) {
@@ -239,7 +124,7 @@ func TestCheckOwnerRepoResolutionScopeAndProjection(t *testing.T) {
 			}
 			return cmdtest.JSONResponse(http.StatusOK, `{"total_count":1,"check_runs":[{"id":101,"name":"ci","status":"completed","head_sha":"abc123"}]}`), nil
 		})
-		_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), buildCheckTestRoot(t))
+		_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), checkTestGroups...)
 		stdout, _, err := cmdtest.ExecuteCommand(root, "check", "commits", "abc123", "--repo", "gitee/demo")
 		if err != nil {
 			t.Fatalf("Execute() error: %v (%s)", err, cmdtest.RenderCLIError(err))
@@ -256,7 +141,7 @@ func TestCheckOwnerRepoResolutionScopeAndProjection(t *testing.T) {
 			}
 			return cmdtest.JSONResponse(http.StatusOK, `{"total_count":1,"check_runs":[{"id":101,"name":"ci","status":"completed","head_sha":"abc123"}]}`), nil
 		})
-		_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), buildCheckTestRoot(t))
+		_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), checkTestGroups...)
 		stdout, _, err := cmdtest.ExecuteCommand(root, "check", "commits", "abc123", "-o", "gitee", "-r", "demo")
 		if err != nil {
 			t.Fatalf("Execute() error: %v (%s)", err, cmdtest.RenderCLIError(err))
@@ -267,7 +152,7 @@ func TestCheckOwnerRepoResolutionScopeAndProjection(t *testing.T) {
 	})
 
 	t.Run("dry-run plan summary formats --repo owner/repo cleanly", func(t *testing.T) {
-		_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), buildCheckTestRoot(t))
+		_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), checkTestGroups...)
 		stdout, _, err := cmdtest.ExecuteCommand(root, "check", "update", "101", "--repo", "gitee/demo", "--status", "completed", "--dry-run")
 		if err != nil {
 			t.Fatalf("Execute() error: %v (%s)", err, cmdtest.RenderCLIError(err))
@@ -278,13 +163,13 @@ func TestCheckOwnerRepoResolutionScopeAndProjection(t *testing.T) {
 	})
 
 	t.Run("missing repo context fails with unified error and zero HTTP calls", func(t *testing.T) {
-		stubNoGitWorkTree(t)
+		cmdtest.StubNoGitWorkTree(t)
 		called := false
 		cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
 			called = true
 			return nil, nil
 		})
-		_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), buildCheckTestRoot(t))
+		_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), checkTestGroups...)
 		_, _, err := cmdtest.ExecuteCommand(root, "check", "commits", "abc123")
 		if err == nil || !strings.Contains(cmdtest.RenderCLIError(err), "repo is required") {
 			t.Fatalf("expected repo is required error, got %v (%s)", err, cmdtest.RenderCLIError(err))
@@ -307,7 +192,7 @@ func TestCheckOwnerRepoResolutionScopeAndProjection(t *testing.T) {
 				})
 				t.Setenv("GT_REPO_SCOPE_MODE", "org")
 				t.Setenv("GT_REPO_SCOPE_NAMESPACE", "gitee")
-				_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), buildCheckTestRoot(t))
+				_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), checkTestGroups...)
 				_, _, err := cmdtest.ExecuteCommand(root, args...)
 				if err == nil || !strings.Contains(cmdtest.RenderCLIError(err), "outside the active scope") {
 					t.Fatalf("expected repo scope error, got %v (%s)", err, cmdtest.RenderCLIError(err))
@@ -325,7 +210,7 @@ func TestCheckOwnerRepoResolutionScopeAndProjection(t *testing.T) {
 			cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
 				return cmdtest.JSONResponse(http.StatusOK, body), nil
 			})
-			_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), buildCheckTestRoot(t))
+			_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), checkTestGroups...)
 			args := append([]string{"check", "commits", "abc123", "--repo", "gitee/demo", "--fields", "id,name"}, formatArgs...)
 			stdout, _, err := cmdtest.ExecuteCommand(root, args...)
 			if err != nil {
@@ -340,7 +225,7 @@ func TestCheckOwnerRepoResolutionScopeAndProjection(t *testing.T) {
 		cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
 			return cmdtest.JSONResponse(http.StatusOK, body), nil
 		})
-		_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), buildCheckTestRoot(t))
+		_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), checkTestGroups...)
 		_, _, err := cmdtest.ExecuteCommand(root, "check", "commits", "abc123", "--repo", "gitee/demo", "--fields", "no_such_field", "--json")
 		if err == nil || !strings.Contains(cmdtest.RenderCLIError(err), "available fields:") {
 			t.Fatalf("expected unknown fields error, got %v (%s)", err, cmdtest.RenderCLIError(err))
@@ -350,7 +235,7 @@ func TestCheckOwnerRepoResolutionScopeAndProjection(t *testing.T) {
 		cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
 			return cmdtest.JSONResponse(http.StatusOK, `[{"path":"main.go","start_line":10,"end_line":12,"annotation_level":"warning","message":"unused var","blob_href":"https://gitee.com/blob"}]`), nil
 		})
-		_, rootAnn := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), buildCheckTestRoot(t))
+		_, rootAnn := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), checkTestGroups...)
 		stdout, _, err := cmdtest.ExecuteCommand(rootAnn, "check", "annotations", "101", "--repo", "gitee/demo", "--fields", "path,message", "--json")
 		if err != nil {
 			t.Fatalf("annotations --fields error: %v (%s)", err, cmdtest.RenderCLIError(err))
@@ -365,7 +250,7 @@ func TestCheckOwnerRepoResolutionScopeAndProjection(t *testing.T) {
 			called = true
 			return nil, nil
 		})
-		_, root2 := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), buildCheckTestRoot(t))
+		_, root2 := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), checkTestGroups...)
 		_, _, err = cmdtest.ExecuteCommand(root2, "check", "commits", "abc123", "--repo", "gitee/demo", "--fields", "id, ,name")
 		if err == nil || !strings.Contains(cmdtest.RenderCLIError(err), "empty field name") {
 			t.Fatalf("expected empty field name error, got %v (%s)", err, cmdtest.RenderCLIError(err))
@@ -412,7 +297,7 @@ func TestCheckOwnerRepoResolutionScopeAndProjection(t *testing.T) {
 					t.Setenv("GT_REPO_SCOPE_MODE", tc.scopeMode)
 					t.Setenv("GT_REPO_SCOPE_NAMESPACE", tc.scopeNS)
 				}
-				_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), buildCheckTestRoot(t))
+				_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), checkTestGroups...)
 				_, _, err := cmdtest.ExecuteCommand(root, tc.args...)
 				if err == nil || !strings.Contains(cmdtest.RenderCLIError(err), tc.wantErrText) {
 					t.Fatalf("expected error containing %q, got %v (%s)", tc.wantErrText, err, cmdtest.RenderCLIError(err))
@@ -439,7 +324,7 @@ func TestCheckOwnerRepoResolutionScopeAndProjection(t *testing.T) {
 				called = true
 				return nil, nil
 			})
-			_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), buildCheckTestRoot(t))
+			_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), checkTestGroups...)
 			_, _, err := cmdtest.ExecuteCommand(root, tc.args...)
 			if err == nil || !strings.Contains(cmdtest.RenderCLIError(err), tc.wantErrText) {
 				t.Fatalf("args %v: expected error %q, got %v (%s)", tc.args, tc.wantErrText, err, cmdtest.RenderCLIError(err))
@@ -461,7 +346,7 @@ func TestCheckOwnerRepoResolutionScopeAndProjection(t *testing.T) {
 			{"check", "commits", "abc123", "--repo", "gitee/demo", "--json"},
 			{"check", "annotations", "101", "--repo", "gitee/demo", "--json"},
 		} {
-			_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), buildCheckTestRoot(t))
+			_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), checkTestGroups...)
 			stdout, _, err := cmdtest.ExecuteCommand(root, args...)
 			if err != nil {
 				t.Fatalf("Execute(%v) error: %v (%s)", args, err, cmdtest.RenderCLIError(err))

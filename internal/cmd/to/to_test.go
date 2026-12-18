@@ -17,7 +17,7 @@ func TestResolveToTargetURLFallsBackToGitRemote(t *testing.T) {
 	originalCommandHost := cmdruntime.CommandHost
 	originalInsideWorkTree := cmdruntime.GitIsInsideWorkTree
 	originalRemoteGetURL := cmdruntime.GitRemoteGetURL
-	originalConfigDirFunc := config.ConfigDirImpl
+	originalConfigDirFunc := config.DefaultDir
 	cmdruntime.CommandHost = ""
 	t.Cleanup(func() {
 		cmdruntime.CommandHost = originalCommandHost

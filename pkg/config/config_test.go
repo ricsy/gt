@@ -7,7 +7,7 @@ import (
 )
 
 func TestConfigDir(t *testing.T) {
-	dir := ConfigDir()
+	dir := Dir()
 	if dir == "" {
 		t.Error("ConfigDir returned empty string")
 	}
@@ -25,7 +25,7 @@ func TestHostsFile(t *testing.T) {
 }
 
 func TestConfigFile(t *testing.T) {
-	cfgFile := ConfigFile()
+	cfgFile := File()
 	expectedSuffix := filepath.Join(".config", "gt", "config.yml")
 	if !strings.HasSuffix(cfgFile, expectedSuffix) {
 		t.Errorf("ConfigFile() = %s, want suffix %s", cfgFile, expectedSuffix)
@@ -35,7 +35,7 @@ func TestConfigFile(t *testing.T) {
 func TestLoadSaveHosts(t *testing.T) {
 	tmpDir := t.TempDir()
 	configDirFunc = func() string { return tmpDir }
-	defer func() { configDirFunc = ConfigDirImpl }()
+	defer func() { configDirFunc = DefaultDir }()
 
 	hosts := map[string]HostAuth{
 		"gitee.com": {
@@ -73,7 +73,7 @@ func TestLoadSaveHosts(t *testing.T) {
 func TestLoadSaveConfig(t *testing.T) {
 	tmpDir := t.TempDir()
 	configDirFunc = func() string { return tmpDir }
-	defer func() { configDirFunc = ConfigDirImpl }()
+	defer func() { configDirFunc = DefaultDir }()
 
 	cfg := &Config{
 		DefaultRepo:        "my-repo",
@@ -116,7 +116,7 @@ func TestLoadSaveConfig(t *testing.T) {
 func TestLoadHostsNonExistent(t *testing.T) {
 	tmpDir := t.TempDir()
 	configDirFunc = func() string { return tmpDir }
-	defer func() { configDirFunc = ConfigDirImpl }()
+	defer func() { configDirFunc = DefaultDir }()
 
 	hosts, err := LoadHosts()
 	if err != nil {

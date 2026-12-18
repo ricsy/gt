@@ -116,7 +116,7 @@ func (c *Client) doRequest(ctx context.Context, method, path string, body interf
 		reqBody = bytes.NewReader(data)
 	}
 
-	targetURL := config.ApiUrl(c.host) + path
+	targetURL := config.APIURL(c.host) + path
 	req, err := http.NewRequestWithContext(c.requestContext(ctx), method, targetURL, reqBody)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to create request: %w", err)

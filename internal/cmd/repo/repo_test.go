@@ -99,7 +99,7 @@ func TestRepoSurfaceCommandsAndFlags(t *testing.T) {
 
 func TestBuildAuthenticatedCloneURL(t *testing.T) {
 	const host = "gitee.com"
-	originalConfigDirFunc := config.ConfigDirImpl
+	originalConfigDirFunc := config.DefaultDir
 	configDir := t.TempDir()
 	config.SetConfigDirFunc(func() string { return configDir })
 	t.Cleanup(func() {
@@ -125,7 +125,7 @@ func TestBuildAuthenticatedCloneURL(t *testing.T) {
 }
 
 func TestBuildAuthenticatedCloneURLWithoutStoredUser(t *testing.T) {
-	originalConfigDirFunc := config.ConfigDirImpl
+	originalConfigDirFunc := config.DefaultDir
 	configDir := t.TempDir()
 	config.SetConfigDirFunc(func() string { return configDir })
 	t.Cleanup(func() {
@@ -246,7 +246,7 @@ func TestBuildCreateRepoOptionsMapsAllSupportedPersonalFlags(t *testing.T) {
 }
 
 func TestPrintRepoCreatePushDiagnosticsSuggestsAuthSetup(t *testing.T) {
-	originalConfigDirFunc := config.ConfigDirImpl
+	originalConfigDirFunc := config.DefaultDir
 	configDir := t.TempDir()
 	config.SetConfigDirFunc(func() string { return configDir })
 	t.Cleanup(func() {
@@ -292,7 +292,7 @@ func TestPrintRepoCreatePushDiagnosticsSuggestsAuthSetup(t *testing.T) {
 }
 
 func TestPrintRepoCreatePushDiagnosticsDetectsRemoteMismatch(t *testing.T) {
-	originalConfigDirFunc := config.ConfigDirImpl
+	originalConfigDirFunc := config.DefaultDir
 	configDir := t.TempDir()
 	config.SetConfigDirFunc(func() string { return configDir })
 	t.Cleanup(func() {
@@ -340,7 +340,7 @@ func TestPrintRepoCreatePushDiagnosticsDetectsRemoteMismatch(t *testing.T) {
 }
 
 func TestPrintRepoCreatePushDiagnosticsUsesCurrentBranchForPushHint(t *testing.T) {
-	originalConfigDirFunc := config.ConfigDirImpl
+	originalConfigDirFunc := config.DefaultDir
 	configDir := t.TempDir()
 	config.SetConfigDirFunc(func() string { return configDir })
 	t.Cleanup(func() {

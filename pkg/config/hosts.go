@@ -10,8 +10,8 @@ type HostAuth struct {
 
 const DefaultHost = "gitee.com"
 
-// ApiUrl returns the base API URL for a given host.
-func ApiUrl(host string) string {
+// APIURL returns the base API URL for a given host.
+func APIURL(host string) string {
 	return WebURL(host) + "/api/v5"
 }
 

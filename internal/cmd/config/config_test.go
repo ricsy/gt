@@ -21,7 +21,7 @@ func TestConfigSurfaceCommands(t *testing.T) {
 		t.Fatalf("expected 3 config subcommands, got %d", len(cfgNode.Commands()))
 	}
 
-	originalConfigDirFunc := pkgconfig.ConfigDirImpl
+	originalConfigDirFunc := pkgconfig.DefaultDir
 	tmpDir := t.TempDir()
 	pkgconfig.SetConfigDirFunc(func() string { return tmpDir })
 	t.Cleanup(func() { pkgconfig.SetConfigDirFunc(originalConfigDirFunc) })

@@ -79,7 +79,7 @@ func SurfaceDeclarations() []surface.Declaration {
 			},
 			func(o *api.Org, context surface.CLITextContext) error {
 				_, err := fmt.Fprintf(context.Writer, "Login: %s\nName: %s\nLocation: %s\nBlog: %s\nEmail: %s\nURL: %s\n",
-					o.Login, o.Name, o.Location, o.Blog, o.Email, o.HtmlUrl)
+					o.Login, o.Name, o.Location, o.Blog, o.Email, o.HTMLURL)
 				return err
 			},
 		),

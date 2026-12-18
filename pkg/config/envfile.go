@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -21,7 +22,8 @@ func LoadEnvFile(path string) error {
 		return nil
 	}
 
-	file, err := os.Open(path)
+	// #nosec G304 -- env file path is explicitly provided by the caller.
+	file, err := os.Open(filepath.Clean(path))
 	if err != nil {
 		return err
 	}

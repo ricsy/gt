@@ -7,12 +7,12 @@ type Org struct {
 	Name        string `json:"name"`
 	Blog        string `json:"blog"`
 	Email       string `json:"email"`
-	HtmlUrl     string `json:"html_url"`
+	HTMLURL     string `json:"html_url"`
 	Location    string `json:"location"`
-	AvatarUrl   string `json:"avatar_url"`
-	ReposUrl    string `json:"repos_url"`
-	EventsUrl   string `json:"events_url"`
-	MembersUrl  string `json:"members_url"`
+	AvatarURL   string `json:"avatar_url"`
+	ReposURL    string `json:"repos_url"`
+	EventsURL   string `json:"events_url"`
+	MembersURL  string `json:"members_url"`
 	Description string `json:"description"`
 	FollowCount int    `json:"follow_count"`
 }
@@ -35,7 +35,7 @@ type OrgMember struct {
 	Login     string `json:"login"`
 	Name      string `json:"name"`
 	Email     string `json:"email"`
-	AvatarUrl string `json:"avatar_url"`
+	AvatarURL string `json:"avatar_url"`
 	URL       string `json:"url"`
 }
 

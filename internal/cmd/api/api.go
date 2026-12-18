@@ -77,7 +77,7 @@ Examples:
 					return apiRequestOutput{}, err
 				}
 				token := client.Token()
-				targetURL := config.ApiUrl(cmdruntime.ResolveCommandHost()) + input.Path
+				targetURL := config.APIURL(cmdruntime.ResolveCommandHost()) + input.Path
 
 				var bodyReader io.Reader
 				if input.Body != "" {

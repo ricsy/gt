@@ -12,7 +12,7 @@ import (
 )
 
 func TestResolveRepoSupportsBareNameWithOrgScope(t *testing.T) {
-	originalConfigDirFunc := config.ConfigDirImpl
+	originalConfigDirFunc := config.DefaultDir
 	configDir := t.TempDir()
 	config.SetConfigDirFunc(func() string { return configDir })
 	t.Cleanup(func() {
@@ -36,7 +36,7 @@ func TestResolveRepoSupportsBareNameWithOrgScope(t *testing.T) {
 }
 
 func TestResolveRepoRejectsOwnerOutsideOrgScope(t *testing.T) {
-	originalConfigDirFunc := config.ConfigDirImpl
+	originalConfigDirFunc := config.DefaultDir
 	configDir := t.TempDir()
 	config.SetConfigDirFunc(func() string { return configDir })
 	t.Cleanup(func() {
@@ -56,7 +56,7 @@ func TestResolveRepoRejectsOwnerOutsideOrgScope(t *testing.T) {
 }
 
 func TestBuildCreateRepoOptionsUsesOrgScopeNamespace(t *testing.T) {
-	originalConfigDirFunc := config.ConfigDirImpl
+	originalConfigDirFunc := config.DefaultDir
 	configDir := t.TempDir()
 	config.SetConfigDirFunc(func() string { return configDir })
 	t.Cleanup(func() {
@@ -80,7 +80,7 @@ func TestBuildCreateRepoOptionsUsesOrgScopeNamespace(t *testing.T) {
 }
 
 func TestBuildCreateRepoOptionsRejectsNamespaceOutsidePersonalScope(t *testing.T) {
-	originalConfigDirFunc := config.ConfigDirImpl
+	originalConfigDirFunc := config.DefaultDir
 	configDir := t.TempDir()
 	config.SetConfigDirFunc(func() string { return configDir })
 	t.Cleanup(func() {
@@ -121,7 +121,7 @@ func TestResolveRepoUsesEnvScopeOverride(t *testing.T) {
 }
 
 func TestRepoModeSurfaceCommands(t *testing.T) {
-	originalConfigDirFunc := config.ConfigDirImpl
+	originalConfigDirFunc := config.DefaultDir
 	configDir := t.TempDir()
 	config.SetConfigDirFunc(func() string { return configDir })
 	t.Cleanup(func() {

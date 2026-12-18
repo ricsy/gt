@@ -13,8 +13,8 @@ const (
 	configFileName = "config.yml"
 )
 
-// ConfigDirImpl is the actual implementation of ConfigDir
-func ConfigDirImpl() string {
+// DefaultDir is the actual implementation of Dir.
+func DefaultDir() string {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		home = os.Getenv("HOME")
@@ -22,27 +22,27 @@ func ConfigDirImpl() string {
 	return filepath.Join(home, ".config", configDirName)
 }
 
-// configDirFunc is the ConfigDir implementation (can be overridden for testing)
-var configDirFunc = ConfigDirImpl
+// configDirFunc is the Dir implementation (can be overridden for testing)
+var configDirFunc = DefaultDir
 
-// SetConfigDirFunc overrides ConfigDir for testing
+// SetConfigDirFunc overrides Dir for testing
 func SetConfigDirFunc(fn func() string) {
 	configDirFunc = fn
 }
 
-// ConfigDir returns the gt config directory path (~/.config/gt)
-func ConfigDir() string {
+// Dir returns the gt config directory path (~/.config/gt)
+func Dir() string {
 	return configDirFunc()
 }
 
 // HostsFile returns the hosts.yml path
 func HostsFile() string {
-	return filepath.Join(ConfigDir(), hostsFileName)
+	return filepath.Join(Dir(), hostsFileName)
 }
 
-// ConfigFile returns the config.yml path
-func ConfigFile() string {
-	return filepath.Join(ConfigDir(), configFileName)
+// File returns the config.yml path
+func File() string {
+	return filepath.Join(Dir(), configFileName)
 }
 
 // LoadHosts reads and parses hosts.yml
@@ -69,8 +69,8 @@ func LoadHosts() (map[string]HostAuth, error) {
 
 // SaveHosts writes hosts to hosts.yml
 func SaveHosts(hosts map[string]HostAuth) error {
-	dir := ConfigDir()
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	dir := Dir()
+	if err := os.MkdirAll(dir, 0750); err != nil {
 		return err
 	}
 
@@ -84,7 +84,7 @@ func SaveHosts(hosts map[string]HostAuth) error {
 
 // LoadConfig reads and parses config.yml
 func LoadConfig() (*Config, error) {
-	data, err := os.ReadFile(ConfigFile())
+	data, err := os.ReadFile(File())
 	if err != nil {
 		if os.IsNotExist(err) {
 			return DefaultConfig(), nil
@@ -102,8 +102,8 @@ func LoadConfig() (*Config, error) {
 
 // SaveConfig writes config to config.yml
 func SaveConfig(cfg *Config) error {
-	dir := ConfigDir()
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	dir := Dir()
+	if err := os.MkdirAll(dir, 0750); err != nil {
 		return err
 	}
 
@@ -112,7 +112,7 @@ func SaveConfig(cfg *Config) error {
 		return err
 	}
 
-	return os.WriteFile(ConfigFile(), data, 0644)
+	return os.WriteFile(File(), data, 0600)
 }
 
 // defaultHosts returns default hosts map with gitee.com

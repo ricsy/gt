@@ -31,7 +31,7 @@ func BuildQuery(params ...string) string {
 	}
 
 	values := url.Values{}
-	for i := 0; i < len(params); i += 2 {
+	for i := 0; i+1 < len(params); i += 2 {
 		key, value := params[i], params[i+1]
 		if value == "" {
 			continue

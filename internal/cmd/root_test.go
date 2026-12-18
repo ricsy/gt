@@ -78,7 +78,7 @@ func TestResolveCommandHostPrecedence(t *testing.T) {
 	t.Cleanup(func() {
 		cmdruntime.CommandHost = originalCommandHost
 		_ = os.Unsetenv("GT_HOST")
-		config.SetConfigDirFunc(config.ConfigDirImpl)
+		config.SetConfigDirFunc(config.DefaultDir)
 	})
 
 	tmpDir := t.TempDir()

@@ -150,7 +150,7 @@ func (c *Client) ListPRComments(owner, repo string, number int) ([]response.Pull
 }
 
 // GetPRComment gets a single comment on a pull request
-func (c *Client) GetPRComment(owner, repo string, number, commentID int) (*response.PullRequestComment, error) {
+func (c *Client) GetPRComment(owner, repo string, _, commentID int) (*response.PullRequestComment, error) {
 	var comment response.PullRequestComment
 	err := c.DoFromEndpoint(PRComments.Get, []interface{}{owner, repo, commentID}, nil, &comment)
 	if err != nil {

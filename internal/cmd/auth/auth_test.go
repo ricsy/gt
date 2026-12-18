@@ -32,7 +32,7 @@ func buildAuthTestRoot(t *testing.T) (*bytes.Buffer, func(args ...string) error)
 
 func setupAuthTestConfigDir(t *testing.T) {
 	t.Helper()
-	originalConfigDirFunc := config.ConfigDirImpl
+	originalConfigDirFunc := config.DefaultDir
 	configDir := t.TempDir()
 	config.SetConfigDirFunc(func() string { return configDir })
 	t.Cleanup(func() { config.SetConfigDirFunc(originalConfigDirFunc) })

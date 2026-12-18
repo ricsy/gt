@@ -13,7 +13,7 @@ func setupRemoteResolveTest(t *testing.T, inside bool, remoteURL string, remoteE
 	originalHost := CommandHost
 	originalInside := GitIsInsideWorkTree
 	originalRemote := GitRemoteGetURL
-	originalConfigDir := config.ConfigDirImpl
+	originalConfigDir := config.DefaultDir
 	CommandHost = ""
 	t.Cleanup(func() {
 		CommandHost = originalHost

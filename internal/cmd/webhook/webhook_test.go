@@ -2,8 +2,6 @@ package webhook
 
 import (
 	"bytes"
-	"encoding/json"
-	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -12,10 +10,12 @@ import (
 	"github.com/ricsy/gt/internal/cmdtest"
 )
 
+var webhookTestGroups = []cobraadapter.Group{
+	cmdtest.NewGroup("Manage webhooks", "webhook"),
+}
+
 func TestWebhookCmd(t *testing.T) {
-	_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(),
-		cobraadapter.Group{Path: []string{"webhook"}, Short: "Manage webhooks", RunHelp: true},
-	)
+	_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), webhookTestGroups...)
 	cmd := cmdtest.FindSubcommand(t, root, "webhook")
 	if cmd.Use != "webhook" {
 		t.Errorf("expected use 'webhook', got %s", cmd.Use)
@@ -29,9 +29,7 @@ func TestWebhookCmd(t *testing.T) {
 }
 
 func TestWebhookSubcommandsAndFlags(t *testing.T) {
-	_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(),
-		cobraadapter.Group{Path: []string{"webhook"}, Short: "Manage webhooks", RunHelp: true},
-	)
+	_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), webhookTestGroups...)
 
 	listCmd := cmdtest.FindSubcommand(t, root, "webhook", "list")
 	cmdtest.AssertFlagsExist(t, listCmd, "repo", "page", "per-page")
@@ -66,9 +64,7 @@ func TestWebhookRequiresURLAtRuntime(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(),
-				cobraadapter.Group{Path: []string{"webhook"}, Short: "Manage webhooks", RunHelp: true},
-			)
+			_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), webhookTestGroups...)
 			root.SetOut(new(bytes.Buffer))
 			root.SetErr(new(bytes.Buffer))
 			root.SetArgs(tc.args)
@@ -81,177 +77,81 @@ func TestWebhookRequiresURLAtRuntime(t *testing.T) {
 }
 
 func TestWebhookExecutionContracts(t *testing.T) {
-	cases := []struct {
-		name        string
-		args        []string
-		handler     cmdtest.RoundTripFunc
-		wantCalled  bool
-		wantOut     []string
-		wantErrText string
-	}{
+	cases := []cmdtest.ExecutionContractCase{
 		{
-			name:       "list webhooks [tc-008-1]",
-			args:       []string{"webhook", "list", "--repo", "gitee/demo", "--page", "1", "--per-page", "10"},
-			wantCalled: true,
-			handler: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodGet || req.URL.Path != "/api/v5/repos/gitee/demo/hooks" {
-					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-				}
-				if q := req.URL.Query(); q.Get("page") != "1" || q.Get("per_page") != "10" {
-					t.Fatalf("unexpected query: %s", req.URL.RawQuery)
-				}
-				return cmdtest.JSONResponse(http.StatusOK, `[{"id":7,"url":"https://example.com/hook","title":"CI Hook"}]`), nil
-			},
-			wantOut: []string{"7 - https://example.com/hook (CI Hook)"},
+			Name:    "list webhooks [tc-008-1]",
+			Args:    []string{"webhook", "list", "--repo", "gitee/demo", "--page", "1", "--per-page", "10"},
+			Handler: cmdtest.QueryJSONHandler(t, http.MethodGet, "/api/v5/repos/gitee/demo/hooks", map[string]string{"page": "1", "per_page": "10"}, http.StatusOK, `[{"id":7,"url":"https://example.com/hook","title":"CI Hook"}]`),
+			WantOut: []string{"7 - https://example.com/hook (CI Hook)"},
 		},
 		{
-			name:       "view webhook [tc-008-1]",
-			args:       []string{"webhook", "view", "7", "--repo", "gitee/demo"},
-			wantCalled: true,
-			handler: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodGet || req.URL.Path != "/api/v5/repos/gitee/demo/hooks/7" {
-					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-				}
-				return cmdtest.JSONResponse(http.StatusOK, `{"id":7,"url":"https://example.com/hook","title":"CI Hook"}`), nil
-			},
-			wantOut: []string{"ID: 7", "URL: https://example.com/hook", "Title: CI Hook"},
+			Name:    "view webhook [tc-008-1]",
+			Args:    []string{"webhook", "view", "7", "--repo", "gitee/demo"},
+			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/repos/gitee/demo/hooks/7", http.StatusOK, `{"id":7,"url":"https://example.com/hook","title":"CI Hook"}`),
+			WantOut: []string{"ID: 7", "URL: https://example.com/hook", "Title: CI Hook"},
 		},
 		{
-			name:        "view rejects non-numeric webhook ID [tc-008-2]",
-			args:        []string{"webhook", "view", "abc", "--repo", "gitee/demo"},
-			wantCalled:  false,
-			wantErrText: "invalid syntax",
+			Name:        "view rejects non-numeric webhook ID [tc-008-2]",
+			Args:        []string{"webhook", "view", "abc", "--repo", "gitee/demo"},
+			WantErrText: "invalid syntax",
 		},
 		{
-			name:       "create webhook [tc-008-1]",
-			args:       []string{"webhook", "create", "--repo", "gitee/demo", "--url", "https://example.com/hook", "--title", "CI", "--encryption-type", "1", "--password", "secret", "--push-events", "--issues-events"},
-			wantCalled: true,
-			handler: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodPost || req.URL.Path != "/api/v5/repos/gitee/demo/hooks" {
-					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-				}
-				raw, err := io.ReadAll(req.Body)
-				if err != nil {
-					t.Fatalf("read body: %v", err)
-				}
-				var payload map[string]any
-				if err := json.Unmarshal(raw, &payload); err != nil {
-					t.Fatalf("unmarshal body: %v", err)
-				}
+			Name: "create webhook [tc-008-1]",
+			Args: []string{"webhook", "create", "--repo", "gitee/demo", "--url", "https://example.com/hook", "--title", "CI", "--encryption-type", "1", "--password", "secret", "--push-events", "--issues-events"},
+			Handler: func(req *http.Request) (*http.Response, error) {
+				cmdtest.AssertRequest(t, req, http.MethodPost, "/api/v5/repos/gitee/demo/hooks")
+				payload := cmdtest.DecodeJSONBody(t, req)
 				if payload["url"] != "https://example.com/hook" || payload["title"] != "CI" || payload["push_events"] != true || payload["issues_events"] != true {
 					t.Fatalf("unexpected payload: %v", payload)
 				}
 				return cmdtest.JSONResponse(http.StatusCreated, `{"id":8,"url":"https://example.com/hook","title":"CI"}`), nil
 			},
-			wantOut: []string{"Created webhook: 8 - https://example.com/hook"},
+			WantOut: []string{"Created webhook: 8 - https://example.com/hook"},
 		},
 		{
-			name:       "update webhook [tc-008-1]",
-			args:       []string{"webhook", "update", "8", "--repo", "gitee/demo", "--url", "https://example.com/v2", "--title", "CI2", "--tag-push-events", "--note-events", "--merge-requests-events"},
-			wantCalled: true,
-			handler: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodPatch || req.URL.Path != "/api/v5/repos/gitee/demo/hooks/8" {
-					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-				}
-				raw, err := io.ReadAll(req.Body)
-				if err != nil {
-					t.Fatalf("read body: %v", err)
-				}
-				var payload map[string]any
-				if err := json.Unmarshal(raw, &payload); err != nil {
-					t.Fatalf("unmarshal body: %v", err)
-				}
+			Name: "update webhook [tc-008-1]",
+			Args: []string{"webhook", "update", "8", "--repo", "gitee/demo", "--url", "https://example.com/v2", "--title", "CI2", "--tag-push-events", "--note-events", "--merge-requests-events"},
+			Handler: func(req *http.Request) (*http.Response, error) {
+				cmdtest.AssertRequest(t, req, http.MethodPatch, "/api/v5/repos/gitee/demo/hooks/8")
+				payload := cmdtest.DecodeJSONBody(t, req)
 				if payload["url"] != "https://example.com/v2" || payload["merge_requests_events"] != true {
 					t.Fatalf("unexpected payload: %v", payload)
 				}
 				return cmdtest.JSONResponse(http.StatusOK, `{"id":8,"url":"https://example.com/v2","title":"CI2"}`), nil
 			},
-			wantOut: []string{"Updated webhook: 8 - https://example.com/v2"},
+			WantOut: []string{"Updated webhook: 8 - https://example.com/v2"},
 		},
 		{
-			name:        "update rejects non-numeric webhook ID [tc-008-2]",
-			args:        []string{"webhook", "update", "bad", "--repo", "gitee/demo", "--url", "https://example.com/v2"},
-			wantCalled:  false,
-			wantErrText: "invalid syntax",
+			Name:        "update rejects non-numeric webhook ID [tc-008-2]",
+			Args:        []string{"webhook", "update", "bad", "--repo", "gitee/demo", "--url", "https://example.com/v2"},
+			WantErrText: "invalid syntax",
 		},
 		{
-			name:       "delete webhook [tc-008-1]",
-			args:       []string{"webhook", "delete", "8", "--repo", "gitee/demo"},
-			wantCalled: true,
-			handler: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodDelete || req.URL.Path != "/api/v5/repos/gitee/demo/hooks/8" {
-					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-				}
-				return cmdtest.JSONResponse(http.StatusNoContent, ""), nil
-			},
-			wantOut: []string{"Deleted webhook: 8"},
+			Name:    "delete webhook [tc-008-1]",
+			Args:    []string{"webhook", "delete", "8", "--repo", "gitee/demo"},
+			Handler: cmdtest.StaticJSONHandler(t, http.MethodDelete, "/api/v5/repos/gitee/demo/hooks/8", http.StatusNoContent, ""),
+			WantOut: []string{"Deleted webhook: 8"},
 		},
 		{
-			name:       "test webhook [tc-008-1]",
-			args:       []string{"webhook", "test", "8", "--repo", "gitee/demo"},
-			wantCalled: true,
-			handler: func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodPost || req.URL.Path != "/api/v5/repos/gitee/demo/hooks/8/tests" {
-					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-				}
-				return cmdtest.JSONResponse(http.StatusNoContent, ""), nil
-			},
-			wantOut: []string{"Test webhook: 8"},
+			Name:    "test webhook [tc-008-1]",
+			Args:    []string{"webhook", "test", "8", "--repo", "gitee/demo"},
+			Handler: cmdtest.StaticJSONHandler(t, http.MethodPost, "/api/v5/repos/gitee/demo/hooks/8/tests", http.StatusNoContent, ""),
+			WantOut: []string{"Test webhook: 8"},
 		},
 		{
-			name:        "delete rejects non-numeric webhook ID [tc-008-2]",
-			args:        []string{"webhook", "delete", "bad", "--repo", "gitee/demo"},
-			wantCalled:  false,
-			wantErrText: "invalid syntax",
+			Name:        "delete rejects non-numeric webhook ID [tc-008-2]",
+			Args:        []string{"webhook", "delete", "bad", "--repo", "gitee/demo"},
+			WantErrText: "invalid syntax",
 		},
 		{
-			name:       "API error propagates on test [tc-008-4]",
-			args:       []string{"webhook", "test", "8", "--repo", "gitee/demo"},
-			wantCalled: true,
-			handler: func(req *http.Request) (*http.Response, error) {
-				return cmdtest.JSONResponse(http.StatusBadGateway, `{"message":"bad gateway"}`), nil
-			},
-			wantErrText: "502",
+			Name:        "API error propagates on test [tc-008-4]",
+			Args:        []string{"webhook", "test", "8", "--repo", "gitee/demo"},
+			Handler:     cmdtest.StatusJSONHandler(http.StatusBadGateway, `{"message":"bad gateway"}`),
+			WantErrText: "502",
 		},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			called := false
-			cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
-				called = true
-				if tc.handler == nil {
-					t.Fatalf("unexpected HTTP call: %s %s", req.Method, req.URL.Path)
-				}
-				return tc.handler(req)
-			})
-			_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(),
-				cobraadapter.Group{Path: []string{"webhook"}, Short: "Manage webhooks", RunHelp: true},
-			)
-			stdout, _, err := cmdtest.ExecuteCommand(root, tc.args...)
-
-			if called != tc.wantCalled {
-				t.Fatalf("http called = %v, want %v", called, tc.wantCalled)
-			}
-			if tc.wantErrText != "" {
-				if err == nil {
-					t.Fatalf("Execute() error = nil, want %q", tc.wantErrText)
-				}
-				if rendered := cmdtest.RenderCLIError(err); !strings.Contains(rendered, tc.wantErrText) {
-					t.Fatalf("Execute() error = %q, want substring %q", rendered, tc.wantErrText)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("Execute() unexpected error: %v (%s)", err, cmdtest.RenderCLIError(err))
-			}
-			for _, sub := range tc.wantOut {
-				if !strings.Contains(stdout, sub) {
-					t.Fatalf("stdout = %q, want substring %q", stdout, sub)
-				}
-			}
-		})
-	}
+	cmdtest.RunExecutionContracts(t, SurfaceDeclarations(), webhookTestGroups, cases)
 }
 
 func TestWebhookDryRunRejectsInvalidID(t *testing.T) {
@@ -273,9 +173,7 @@ func TestWebhookDryRunRejectsInvalidID(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(),
-				cobraadapter.Group{Path: []string{"webhook"}, Short: "Manage webhooks", RunHelp: true},
-			)
+			_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), webhookTestGroups...)
 			_, _, err := cmdtest.ExecuteCommand(root, tc.args...)
 			rendered := cmdtest.RenderCLIError(err)
 			if err == nil || !strings.Contains(rendered, tc.want) {

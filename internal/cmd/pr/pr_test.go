@@ -179,35 +179,20 @@ func TestPRWorkflowContracts(t *testing.T) {
 		})
 
 		t.Run("view", func(t *testing.T) {
-			cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodGet || req.URL.Path != "/api/v5/repos/gitee/demo/pulls/12" {
-					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-				}
-				return cmdtest.JSONResponse(http.StatusOK, `{"number":12,"title":"Fix bug","state":"open","html_url":"https://gitee.com/gitee/demo/pulls/12","body":"PR details","user":{"login":"alice"}}`), nil
-			})
+			cmdtest.StubCommandHTTPClient(t, cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/repos/gitee/demo/pulls/12", http.StatusOK, `{"number":12,"title":"Fix bug","state":"open","html_url":"https://gitee.com/gitee/demo/pulls/12","body":"PR details","user":{"login":"alice"}}`))
 
 			_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), prGroup)
 			stdout, _, err := cmdtest.ExecuteCommand(root, "pr", "view", "12", "--repo", "gitee/demo")
 			if err != nil {
 				t.Fatalf("pr view error = %v", err)
 			}
-			for _, want := range []string{"Title: Fix bug", "State: open", "Author: alice", "URL: https://gitee.com/gitee/demo/pulls/12", "PR details"} {
-				if !strings.Contains(stdout, want) {
-					t.Fatalf("stdout missing %q:\n%s", want, stdout)
-				}
-			}
+			cmdtest.AssertContainsAll(t, stdout, "Title: Fix bug", "State: open", "Author: alice", "URL: https://gitee.com/gitee/demo/pulls/12", "PR details")
 		})
 
 		t.Run("create", func(t *testing.T) {
 			cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodPost || req.URL.Path != "/api/v5/repos/gitee/demo/pulls" {
-					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-				}
-				raw, _ := io.ReadAll(req.Body)
-				var payload map[string]any
-				if err := json.Unmarshal(raw, &payload); err != nil {
-					t.Fatalf("unmarshal body: %v", err)
-				}
+				cmdtest.AssertRequest(t, req, http.MethodPost, "/api/v5/repos/gitee/demo/pulls")
+				payload := cmdtest.DecodeJSONBody(t, req)
 				if payload["title"] != "Add feature" || payload["body"] != "Body text" || payload["head"] != "feat" || payload["base"] != "main" {
 					t.Fatalf("unexpected create payload: %+v", payload)
 				}

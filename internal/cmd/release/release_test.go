@@ -2,7 +2,6 @@ package release
 
 import (
 	"encoding/json"
-	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -231,35 +230,20 @@ func TestReleaseWorkflowContracts(t *testing.T) {
 		})
 
 		t.Run("view", func(t *testing.T) {
-			cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodGet || req.URL.Path != "/api/v5/repos/gitee/demo/releases/tags/v1.0.0" {
-					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-				}
-				return cmdtest.JSONResponse(http.StatusOK, `{"id":99,"tag_name":"v1.0.0","name":"Release 1.0","target_commitish":"main","prerelease":false,"body":"Release notes"}`), nil
-			})
+			cmdtest.StubCommandHTTPClient(t, cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/repos/gitee/demo/releases/tags/v1.0.0", http.StatusOK, `{"id":99,"tag_name":"v1.0.0","name":"Release 1.0","target_commitish":"main","prerelease":false,"body":"Release notes"}`))
 
 			_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), releaseGroup)
 			stdout, _, err := cmdtest.ExecuteCommand(root, "release", "view", "v1.0.0", "--repo", "gitee/demo")
 			if err != nil {
 				t.Fatalf("release view error = %v", err)
 			}
-			for _, want := range []string{"Tag: v1.0.0", "Name: Release 1.0", "Target: main", "Prerelease: false", "Release notes"} {
-				if !strings.Contains(stdout, want) {
-					t.Fatalf("stdout missing %q:\n%s", want, stdout)
-				}
-			}
+			cmdtest.AssertContainsAll(t, stdout, "Tag: v1.0.0", "Name: Release 1.0", "Target: main", "Prerelease: false", "Release notes")
 		})
 
 		t.Run("create_defaults", func(t *testing.T) {
 			cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodPost || req.URL.Path != "/api/v5/repos/gitee/demo/releases" {
-					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-				}
-				raw, _ := io.ReadAll(req.Body)
-				var payload map[string]any
-				if err := json.Unmarshal(raw, &payload); err != nil {
-					t.Fatalf("unmarshal body: %v", err)
-				}
+				cmdtest.AssertRequest(t, req, http.MethodPost, "/api/v5/repos/gitee/demo/releases")
+				payload := cmdtest.DecodeJSONBody(t, req)
 				if payload["tag_name"] != "v1.1.0" || payload["name"] != "v1.1.0" || payload["target_commitish"] != "main" || payload["body"] != "Notes" {
 					t.Fatalf("unexpected create payload: %+v", payload)
 				}

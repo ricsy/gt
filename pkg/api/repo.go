@@ -60,8 +60,14 @@ type RepoCommitHistorySummary struct {
 
 // ListRepos lists user repositories
 func (c *Client) ListRepos() ([]Repository, error) {
+	return c.ListReposWithPagination(0, 0)
+}
+
+// ListReposWithPagination lists authenticated user repositories with optional pagination.
+func (c *Client) ListReposWithPagination(page, perPage int) ([]Repository, error) {
 	var repos []Repository
-	err := c.DoFromEndpoint(UserRepos.List, nil, nil, &repos)
+	query := buildOptionalQuery(paginationParams(page, perPage)...)
+	err := c.doFromEndpointWithQuery(UserRepos.List, nil, query, nil, &repos)
 	if err != nil {
 		return nil, err
 	}
@@ -90,8 +96,14 @@ func (c *Client) CreateRepo(opts CreateRepoOptions) (*Repository, error) {
 
 // ListUserRepos lists repositories for a specific user
 func (c *Client) ListUserRepos(username string) ([]Repository, error) {
+	return c.ListUserReposWithPagination(username, 0, 0)
+}
+
+// ListUserReposWithPagination lists repositories for a specific user with optional pagination.
+func (c *Client) ListUserReposWithPagination(username string, page, perPage int) ([]Repository, error) {
 	var repos []Repository
-	err := c.DoFromEndpoint(UserReposByName.List, []interface{}{username}, nil, &repos)
+	query := buildOptionalQuery(paginationParams(page, perPage)...)
+	err := c.doFromEndpointWithQuery(UserReposByName.List, []interface{}{username}, query, nil, &repos)
 	if err != nil {
 		return nil, err
 	}

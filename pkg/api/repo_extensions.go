@@ -19,8 +19,14 @@ type UpdateReleaseOptions = response.UpdateReleaseOptions
 
 // ListReleases lists releases for a repository
 func (c *Client) ListReleases(owner, repo string) ([]Release, error) {
+	return c.ListReleasesWithPagination(owner, repo, 0, 0)
+}
+
+// ListReleasesWithPagination lists releases for a repository with optional pagination.
+func (c *Client) ListReleasesWithPagination(owner, repo string, page, perPage int) ([]Release, error) {
 	var releases []Release
-	err := c.DoFromEndpoint(Releases.List, []interface{}{owner, repo}, nil, &releases)
+	query := buildOptionalQuery(paginationParams(page, perPage)...)
+	err := c.doFromEndpointWithQuery(Releases.List, []interface{}{owner, repo}, query, nil, &releases)
 	if err != nil {
 		return nil, err
 	}

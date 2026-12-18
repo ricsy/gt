@@ -19,11 +19,30 @@ func StringOptionDef(name, description, fallback string) surface.CLIOption {
 	}
 }
 
-// OwnerRepoOptions 返回必填的 --repo (-r) 与 --owner (-o) 选项组合。
+// OwnerRepoOptions 返回可选的 --repo (-r) 与 --owner (-o) 选项组合。
+// 同时支持 --repo owner/repo、-o <owner> -r <repo> 及缺省自动解析（GT_REPO -> git origin -> default_repo）。
 func OwnerRepoOptions() []surface.CLIOption {
 	return []surface.CLIOption{
-		{Name: "repo", Shorthand: "r", Description: "Repository name (required)", Kind: surface.CLIValueString, Required: true},
-		{Name: "owner", Shorthand: "o", Description: "Owner name (required)", Kind: surface.CLIValueString, Required: true},
+		{Name: "repo", Shorthand: "r", Description: "Repository (owner/repo, or repo name with --owner)", Kind: surface.CLIValueString},
+		{Name: "owner", Shorthand: "o", Description: "Owner name (optional when --repo uses owner/repo)", Kind: surface.CLIValueString},
+	}
+}
+
+// FieldsOption 返回单 --fields 裁剪选项声明（供无需摘要切换的列表命令复用）。
+func FieldsOption() surface.CLIOption {
+	return surface.CLIOption{
+		Name:        "fields",
+		Description: "Comma-separated JSON fields to keep in structured output",
+		Kind:        surface.CLIValueString,
+	}
+}
+
+// OutputProjectionOptions 返回面向结构化输出 Token 控制的 --fields、--full 与 --compact 选项组合。
+func OutputProjectionOptions() []surface.CLIOption {
+	return []surface.CLIOption{
+		FieldsOption(),
+		{Name: "full", Description: "Return full upstream entity fields instead of compact summary", Kind: surface.CLIValueBool},
+		{Name: "compact", Description: "Omit optional descriptions and URLs for minimal token output", Kind: surface.CLIValueBool},
 	}
 }
 

@@ -49,6 +49,79 @@ func ResolveRepoClient(ctx context.Context, repoFlag string) (string, string, *a
 	return ResolveRepoClientWith(ctx, repoFlag, ResolveRepoFlag)
 }
 
+// ResolveOwnerRepo 统一解析 --owner (-o) 与 --repo (-r) 组合：
+// 支持 --repo owner/repo、-o owner -r repo，以及缺省自动回落（GT_REPO -> git origin -> default_repo）。
+func ResolveOwnerRepo(ctx context.Context, ownerFlag, repoFlag string) (string, string, error) {
+	ownerFlag = strings.TrimSpace(ownerFlag)
+	repoFlag = strings.TrimSpace(repoFlag)
+
+	if strings.Contains(repoFlag, "/") {
+		owner, repoName, err := ResolveRepo(repoFlag)
+		if err != nil {
+			return "", "", err
+		}
+		if ownerFlag != "" && !strings.EqualFold(ownerFlag, owner) {
+			return "", "", fmt.Errorf("--owner (%s) conflicts with --repo (%s)", ownerFlag, repoFlag)
+		}
+		return owner, repoName, nil
+	}
+
+	if ownerFlag != "" {
+		if repoFlag == "" {
+			return "", "", fmt.Errorf("--repo is required when --owner is specified")
+		}
+		return ResolveRepo(ownerFlag + "/" + repoFlag)
+	}
+
+	if repoFlag != "" {
+		return ResolveRepo(repoFlag)
+	}
+
+	return ResolveRepoFlag(ctx, "")
+}
+
+// ResolveOwnerRepoClient 统一解析 --owner/-o 与 --repo/-r 并返回绑定上下文的已认证 Client。
+func ResolveOwnerRepoClient(ctx context.Context, ownerFlag, repoFlag string) (string, string, *api.Client, error) {
+	owner, repoName, err := ResolveOwnerRepo(ctx, ownerFlag, repoFlag)
+	if err != nil {
+		return "", "", nil, err
+	}
+	client, err := GetClient(ctx)
+	if err != nil {
+		return "", "", nil, err
+	}
+	return owner, repoName, client, nil
+}
+
+// ValidateExplicitOwnerRepo 在 --dry-run / Validate 阶段零网络校验显式传入的 --owner/-o 与 --repo/-r 组合。
+// 若两参均为空则放行留待执行期自动解析；若任一参数非空则严格校验冲突、孤立 --owner、非法路径段及作用域限制。
+func ValidateExplicitOwnerRepo(ownerFlag, repoFlag string) error {
+	if strings.TrimSpace(ownerFlag) == "" && strings.TrimSpace(repoFlag) == "" {
+		return nil
+	}
+	_, _, err := ResolveOwnerRepo(context.Background(), ownerFlag, repoFlag)
+	return err
+}
+
+// FormatRepoTarget 统一格式化计划摘要展示的仓库目标文本，避免出现 owner/owner/repo 重复拼接。
+func FormatRepoTarget(ownerFlag, repoFlag string) string {
+	owner := strings.TrimSpace(ownerFlag)
+	repo := strings.TrimSpace(repoFlag)
+	if strings.Contains(repo, "/") {
+		return repo
+	}
+	if owner != "" && repo != "" {
+		return owner + "/" + repo
+	}
+	if repo != "" {
+		return repo
+	}
+	if owner != "" {
+		return owner
+	}
+	return "current repository"
+}
+
 // ResolveCommandHostStrict 按 --host -> GT_HOST -> default_host -> config.DefaultHost 严格解析并校验主机。
 // 当 config.yml 读取返回非 os.IsNotExist 错误时 fail-closed 返回错误，绝不静默回落公网默认主机。
 func ResolveCommandHostStrict() (string, error) {

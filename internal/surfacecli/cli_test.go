@@ -194,8 +194,11 @@ func TestSurfaceCLIBoundaryContract(t *testing.T) {
 		}
 
 		ownerRepo := OwnerRepoOptions()
-		if len(ownerRepo) != 2 || !ownerRepo[0].Required || !ownerRepo[1].Required {
-			t.Fatalf("OwnerRepoOptions() = %+v, want 2 required options", ownerRepo)
+		if len(ownerRepo) != 2 || ownerRepo[0].Required || ownerRepo[1].Required {
+			t.Fatalf("OwnerRepoOptions() = %+v, want 2 optional options", ownerRepo)
+		}
+		if proj := OutputProjectionOptions(); len(proj) != 3 || proj[0].Name != "fields" || proj[1].Name != "full" || proj[2].Name != "compact" {
+			t.Fatalf("OutputProjectionOptions() = %+v, want fields/full/compact", proj)
 		}
 		if got := RepoOption(""); got.Description != "Repository (owner/repo)" {
 			t.Fatalf("RepoOption(\"\").Description = %q", got.Description)

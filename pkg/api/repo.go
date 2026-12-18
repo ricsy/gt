@@ -1,7 +1,10 @@
 package api
 
 import (
+	"strconv"
+
 	"github.com/ricsy/gt/pkg/api/response"
+	"github.com/ricsy/gt/pkg/util"
 )
 
 // Repository is an alias for response.Repository
@@ -250,35 +253,48 @@ func buildListBranchesQuery(opts ListBranchesOptions) string {
 	return buildOptionalQuery(params...)
 }
 
-// GetTrafficDataOptions is an alias for response.GetTrafficDataOptions
-type GetTrafficDataOptions = response.GetTrafficDataOptions
+// Blob is an alias for response.Blob.
+type Blob = response.Blob
 
-// GetTrafficData gets repository traffic data
-func (c *Client) GetTrafficData(owner, repo string, opts GetTrafficDataOptions) (*response.TrafficData, error) {
-	var trafficData response.TrafficData
-	err := c.DoFromEndpoint(RepoStats.Get, []interface{}{owner, repo}, opts, &trafficData)
+// Tree is an alias for response.Tree.
+type Tree = response.Tree
+
+// GetTreeOptions is an alias for response.GetTreeOptions.
+type GetTreeOptions = response.GetTreeOptions
+
+// GiteeMetrics is an alias for response.GiteeMetrics.
+type GiteeMetrics = response.GiteeMetrics
+
+// GetBlob gets a Git blob by SHA.
+func (c *Client) GetBlob(owner, repo, sha string) (*Blob, error) {
+	var blob Blob
+	err := c.DoFromEndpoint(GitData.Blob, []interface{}{owner, repo, sha}, nil, &blob)
 	if err != nil {
 		return nil, err
 	}
-	return &trafficData, nil
+	return &blob, nil
 }
 
-// GetRepoLanguages gets repository language statistics
-func (c *Client) GetRepoLanguages(owner, repo string) (*response.Languages, error) {
-	var languages response.Languages
-	err := c.DoFromEndpoint(RepoLanguages.Get, []interface{}{owner, repo}, nil, &languages)
+// GetTree gets a Git tree by SHA, branch, or commit.
+func (c *Client) GetTree(owner, repo, sha string, opts GetTreeOptions) (*Tree, error) {
+	var tree Tree
+	path := GitData.Tree.Build(owner, repo, sha)
+	if opts.Recursive > 0 {
+		path += "?" + util.BuildQuery("recursive", strconv.Itoa(opts.Recursive))
+	}
+	err := c.Do("GET", path, nil, &tree)
 	if err != nil {
 		return nil, err
 	}
-	return &languages, nil
+	return &tree, nil
 }
 
-// GetRepoContributors gets repository contributors
-func (c *Client) GetRepoContributors(owner, repo string) ([]response.Contributor, error) {
-	var contributors []response.Contributor
-	err := c.DoFromEndpoint(RepoContributors.Get, []interface{}{owner, repo}, nil, &contributors)
+// GetGiteeMetrics gets Gitee metrics for a repository.
+func (c *Client) GetGiteeMetrics(owner, repo string) (*GiteeMetrics, error) {
+	var metrics GiteeMetrics
+	err := c.DoFromEndpoint(GitData.Metrics, []interface{}{owner, repo}, nil, &metrics)
 	if err != nil {
 		return nil, err
 	}
-	return contributors, nil
+	return &metrics, nil
 }

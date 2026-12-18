@@ -32,11 +32,28 @@ func RepoOption(description string) surface.CLIOption {
 	return StringOptionDef("repo", description, "Repository (owner/repo)")
 }
 
+// PerPageOption 返回标准的 --per-page 选项声明。
+func PerPageOption() surface.CLIOption {
+	return surface.CLIOption{Name: "per-page", Description: "Items per page (max 100)", Kind: surface.CLIValueInt}
+}
+
 // PaginationOptions 返回标准的 --page 与 --per-page 分页选项组合。
 func PaginationOptions() []surface.CLIOption {
 	return []surface.CLIOption{
 		{Name: "page", Description: "Page number", Kind: surface.CLIValueInt},
-		{Name: "per-page", Description: "Items per page (max 100)", Kind: surface.CLIValueInt},
+		PerPageOption(),
+	}
+}
+
+// CursorPaginationOptions 返回面向游标分页端点的 --prev-id 与 --per-page 选项组合。
+func CursorPaginationOptions(prevIDDescription string) []surface.CLIOption {
+	desc := prevIDDescription
+	if desc == "" {
+		desc = "Cursor ID of the last item from the previous page"
+	}
+	return []surface.CLIOption{
+		{Name: "prev-id", Description: desc, Kind: surface.CLIValueInt},
+		PerPageOption(),
 	}
 }
 

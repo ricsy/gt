@@ -4,29 +4,22 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/ricsy/gt/internal/cmdruntime"
 	"github.com/ricsy/gt/pkg/config"
-	"github.com/spf13/cobra"
 )
 
 func TestVersionCommand(t *testing.T) {
 	buf := new(bytes.Buffer)
+	root := NewRootCommand()
+	root.SetOut(buf)
+	root.SetArgs([]string{"version"})
 
-	cmd := &cobra.Command{
-		Use:   "version",
-		Short: "Print version",
-		Run: func(cmd *cobra.Command, args []string) {
-			cmd.Println("gt version", version)
-		},
-	}
-	cmd.SetOut(buf)
-	cmd.SetArgs([]string{})
-
-	err := cmd.Execute()
-	if err != nil {
-		t.Errorf("Execute() error = %v", err)
+	if err := root.Execute(); err != nil {
+		t.Fatalf("Execute() error = %v", err)
 	}
 
 	expected := "gt version " + version + "\n"
@@ -37,61 +30,53 @@ func TestVersionCommand(t *testing.T) {
 
 func TestRootCommandHelp(t *testing.T) {
 	buf := new(bytes.Buffer)
-	rootCmd.SetOut(buf)
-	rootCmd.SetArgs([]string{"--help"})
+	root := NewRootCommand()
+	root.SetOut(buf)
+	root.SetArgs([]string{"--help"})
 
-	err := Execute()
-	if err != nil {
-		t.Errorf("Execute() error = %v", err)
+	if err := root.Execute(); err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	if !strings.Contains(buf.String(), "Gitee's command line tool.") {
+		t.Fatalf("unexpected help output: %s", buf.String())
 	}
 }
 
-func TestRootCommandHasTimeoutFlag(t *testing.T) {
-	flag := rootCmd.PersistentFlags().Lookup("timeout")
-	if flag == nil {
-		t.Fatal("expected root command to define a timeout flag")
-	}
-}
-
-func TestRootCommandHasHostFlag(t *testing.T) {
-	flag := rootCmd.PersistentFlags().Lookup("host")
-	if flag == nil {
-		t.Fatal("expected root command to define a host flag")
-	}
-}
-
-func TestRootCommandHasEnvFileFlag(t *testing.T) {
-	flag := rootCmd.PersistentFlags().Lookup("env-file")
-	if flag == nil {
-		t.Fatal("expected root command to define an env-file flag")
+func TestRootCommandHasGlobalFlags(t *testing.T) {
+	root := NewRootCommand()
+	for _, name := range []string{"timeout", "host", "env-file", "dry-run", "yes", "format", "json"} {
+		if root.PersistentFlags().Lookup(name) == nil {
+			t.Errorf("expected root command to define persistent flag --%s", name)
+		}
 	}
 }
 
 func TestRootCommandSilencesUsageOnError(t *testing.T) {
-	if !rootCmd.SilenceUsage {
+	root := NewRootCommand()
+	if !root.SilenceUsage {
 		t.Fatal("expected root command to silence usage output on command errors")
 	}
 }
 
 func TestCommandHTTPClientUsesRequestTimeout(t *testing.T) {
-	originalTimeout := requestTimeout
+	originalTimeout := cmdruntime.RequestTimeout
 	t.Cleanup(func() {
-		requestTimeout = originalTimeout
+		cmdruntime.RequestTimeout = originalTimeout
 	})
 
-	requestTimeout = 7 * time.Second
+	cmdruntime.RequestTimeout = 7 * time.Second
 
-	client := newCommandHTTPClient()
-	if client.Timeout != requestTimeout {
-		t.Fatalf("expected timeout %s, got %s", requestTimeout, client.Timeout)
+	client := cmdruntime.NewCommandHTTPClient()
+	if client.Timeout != cmdruntime.RequestTimeout {
+		t.Fatalf("expected timeout %s, got %s", cmdruntime.RequestTimeout, client.Timeout)
 	}
 }
 
 func TestResolveCommandHostPrecedence(t *testing.T) {
-	originalCommandHost := commandHost
-	commandHost = ""
+	originalCommandHost := cmdruntime.CommandHost
+	cmdruntime.CommandHost = ""
 	t.Cleanup(func() {
-		commandHost = originalCommandHost
+		cmdruntime.CommandHost = originalCommandHost
 		_ = os.Unsetenv("GT_HOST")
 		config.SetConfigDirFunc(config.ConfigDirImpl)
 	})
@@ -105,49 +90,49 @@ func TestResolveCommandHostPrecedence(t *testing.T) {
 		t.Fatalf("SaveConfig() error = %v", err)
 	}
 
-	if got := resolveCommandHost(); got != "config.example.com" {
-		t.Fatalf("resolveCommandHost() = %s, want config.example.com", got)
+	if got := cmdruntime.ResolveCommandHost(); got != "config.example.com" {
+		t.Fatalf("ResolveCommandHost() = %s, want config.example.com", got)
 	}
 
 	if err := os.Setenv("GT_HOST", "env.example.com"); err != nil {
 		t.Fatalf("Setenv() error = %v", err)
 	}
-	if got := resolveCommandHost(); got != "env.example.com" {
-		t.Fatalf("resolveCommandHost() with env = %s, want env.example.com", got)
+	if got := cmdruntime.ResolveCommandHost(); got != "env.example.com" {
+		t.Fatalf("ResolveCommandHost() with env = %s, want env.example.com", got)
 	}
 
-	commandHost = "flag.example.com"
-	if got := resolveCommandHost(); got != "flag.example.com" {
-		t.Fatalf("resolveCommandHost() with flag = %s, want flag.example.com", got)
+	cmdruntime.CommandHost = "flag.example.com"
+	if got := cmdruntime.ResolveCommandHost(); got != "flag.example.com" {
+		t.Fatalf("ResolveCommandHost() with flag = %s, want flag.example.com", got)
 	}
 }
 
 func TestResolveCommandEnvFilePrecedence(t *testing.T) {
-	originalCommandEnvFile := commandEnvFile
-	commandEnvFile = ""
+	originalCommandEnvFile := cmdruntime.CommandEnvFile
+	cmdruntime.CommandEnvFile = ""
 	t.Cleanup(func() {
-		commandEnvFile = originalCommandEnvFile
+		cmdruntime.CommandEnvFile = originalCommandEnvFile
 		_ = os.Unsetenv("GT_ENV_FILE")
 	})
 
 	if err := os.Setenv("GT_ENV_FILE", "env.from.var"); err != nil {
 		t.Fatalf("Setenv() error = %v", err)
 	}
-	if got := resolveCommandEnvFile(); got != "env.from.var" {
-		t.Fatalf("resolveCommandEnvFile() with env = %s, want env.from.var", got)
+	if got := cmdruntime.ResolveCommandEnvFile(); got != "env.from.var" {
+		t.Fatalf("ResolveCommandEnvFile() with env = %s, want env.from.var", got)
 	}
 
-	commandEnvFile = "env.from.flag"
-	if got := resolveCommandEnvFile(); got != "env.from.flag" {
-		t.Fatalf("resolveCommandEnvFile() with flag = %s, want env.from.flag", got)
+	cmdruntime.CommandEnvFile = "env.from.flag"
+	if got := cmdruntime.ResolveCommandEnvFile(); got != "env.from.flag" {
+		t.Fatalf("ResolveCommandEnvFile() with flag = %s, want env.from.flag", got)
 	}
 }
 
 func TestLoadCommandEnvFileLoadsVariables(t *testing.T) {
-	originalCommandEnvFile := commandEnvFile
-	commandEnvFile = ""
+	originalCommandEnvFile := cmdruntime.CommandEnvFile
+	cmdruntime.CommandEnvFile = ""
 	t.Cleanup(func() {
-		commandEnvFile = originalCommandEnvFile
+		cmdruntime.CommandEnvFile = originalCommandEnvFile
 		_ = os.Unsetenv("GT_ENV_FILE")
 		_ = os.Unsetenv("GT_SCOPE_CHECK")
 	})
@@ -157,10 +142,10 @@ func TestLoadCommandEnvFileLoadsVariables(t *testing.T) {
 	if err := os.WriteFile(envFile, []byte("GT_SCOPE_CHECK=loaded\n"), 0644); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
-	commandEnvFile = envFile
+	cmdruntime.CommandEnvFile = envFile
 
-	if err := loadCommandEnvFile(); err != nil {
-		t.Fatalf("loadCommandEnvFile() error = %v", err)
+	if err := cmdruntime.LoadCommandEnvFile(); err != nil {
+		t.Fatalf("LoadCommandEnvFile() error = %v", err)
 	}
 	if got := os.Getenv("GT_SCOPE_CHECK"); got != "loaded" {
 		t.Fatalf("GT_SCOPE_CHECK = %q, want %q", got, "loaded")

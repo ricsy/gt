@@ -1,0 +1,184 @@
+package cmdruntime
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"strings"
+
+	"github.com/ricsy/gt/pkg/api"
+	"github.com/ricsy/gt/pkg/auth"
+	"github.com/ricsy/gt/pkg/config"
+	"github.com/ricsy/gt/pkg/util"
+)
+
+// RepoResolver 定义从单个仓库标志值解析 owner/repo 的函数签名。
+type RepoResolver func(context.Context, string) (string, string, error)
+
+// GetClient 使用显式上下文、当前解析主机与已保存凭据构造 API Client。
+func GetClient(ctx context.Context) (*api.Client, error) {
+	host := ResolveCommandHost()
+	token, err := auth.GetToken(host)
+	if err != nil {
+		return nil, fmt.Errorf("authentication required: %w", err)
+	}
+	return NewCommandAPIClient(ctx, host, token), nil
+}
+
+// ResolveRepoClientWith 使用自定义仓库解析器获取 owner、repo 与绑定上下文的已认证 Client。
+func ResolveRepoClientWith(ctx context.Context, repoValue string, resolver RepoResolver) (string, string, *api.Client, error) {
+	owner, repoName, err := resolver(ctx, repoValue)
+	if err != nil {
+		return "", "", nil, err
+	}
+	client, err := GetClient(ctx)
+	if err != nil {
+		return "", "", nil, err
+	}
+	return owner, repoName, client, nil
+}
+
+// ResolveRepoClient 使用默认优先级解析仓库并返回绑定上下文的已认证 Client。
+func ResolveRepoClient(ctx context.Context, repoFlag string) (string, string, *api.Client, error) {
+	return ResolveRepoClientWith(ctx, repoFlag, ResolveRepoFlag)
+}
+
+// ResolveCommandHost 按 --host -> GT_HOST -> default_host -> config.DefaultHost 解析主机。
+func ResolveCommandHost() string {
+	if CommandHost != "" {
+		return CommandHost
+	}
+	if envHost := os.Getenv("GT_HOST"); envHost != "" {
+		return envHost
+	}
+	cfg, err := config.LoadConfig()
+	if err == nil && cfg.DefaultHost != "" {
+		return cfg.DefaultHost
+	}
+	return config.DefaultHost
+}
+
+// ResolveRepoFlag 按 flag -> GT_REPO -> git origin -> default_repo 解析仓库。
+func ResolveRepoFlag(ctx context.Context, repoFlag string) (owner, repoName string, err error) {
+	repo := repoFlag
+	if repo == "" {
+		repo = os.Getenv("GT_REPO")
+	}
+	if repo == "" {
+		repo, err = ResolveRepoFromGitRemote(ctx, ResolveCommandHost())
+		if err != nil {
+			return "", "", err
+		}
+	}
+	if repo == "" {
+		cfg, loadErr := config.LoadConfig()
+		if loadErr == nil && cfg.DefaultRepo != "" {
+			repo = cfg.DefaultRepo
+		}
+	}
+	return ResolveRepo(repo)
+}
+
+// ResolveRepo 解析并校验 owner/repo 字符串，无 owner 时按作用域或默认 owner 补全。
+func ResolveRepo(repo string) (owner, repoName string, err error) {
+	if repo == "" {
+		return "", "", fmt.Errorf("repo is required: use --repo, set GT_REPO, or configure default_repo")
+	}
+
+	repo = strings.TrimSpace(repo)
+	if !strings.Contains(repo, "/") {
+		defaultOwner, err := ResolveDefaultRepoOwner()
+		if err != nil {
+			return "", "", err
+		}
+		if defaultOwner == "" {
+			return "", "", fmt.Errorf("owner is required: use owner/repo, configure default_owner, or enter repo scope mode")
+		}
+		owner = defaultOwner
+		repoName = repo
+	} else {
+		owner, repoName = util.SplitOwnerRepo(repo)
+	}
+
+	if owner == "" || repoName == "" {
+		return "", "", fmt.Errorf("invalid repo format: owner/repo expected")
+	}
+	if err := EnforceRepoScopeOwner(owner); err != nil {
+		return "", "", err
+	}
+	return owner, repoName, nil
+}
+
+// ResolveRepoFromGitRemote 从当前工作树 origin 远端地址解析同主机的 owner/repo。
+func ResolveRepoFromGitRemote(ctx context.Context, host string) (string, error) {
+	if termErr := ContextTerminationError(ctx, nil); termErr != nil {
+		return "", termErr
+	}
+	insideWorkTree, err := GitIsInsideWorkTree(ctx)
+	if termErr := ContextTerminationError(ctx, err); termErr != nil {
+		return "", termErr
+	}
+	if err != nil || !insideWorkTree {
+		return "", nil
+	}
+	originURL, err := GitRemoteGetURL(ctx, "origin")
+	if termErr := ContextTerminationError(ctx, err); termErr != nil {
+		return "", termErr
+	}
+	if err != nil {
+		return "", nil
+	}
+	return ParseRepoFromRemoteURL(originURL, host)
+}
+
+// ContextTerminationError 在上下文已取消/超时或错误链包含取消/超时信号时返回对应错误。
+func ContextTerminationError(ctx context.Context, err error) error {
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if errors.Is(err, context.Canceled) {
+		return context.Canceled
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+// ParseRepoFromRemoteURL 解析与预期主机匹配的 HTTPS 或 SSH 远端仓库路径。
+func ParseRepoFromRemoteURL(remoteURL, expectedHost string) (string, error) {
+	remoteURL = strings.TrimSpace(remoteURL)
+	expectedHost = strings.TrimSpace(expectedHost)
+	if remoteURL == "" || expectedHost == "" {
+		return "", nil
+	}
+
+	if strings.HasPrefix(remoteURL, "git@") {
+		parts := strings.SplitN(strings.TrimPrefix(remoteURL, "git@"), ":", 2)
+		if len(parts) != 2 || !strings.EqualFold(parts[0], expectedHost) {
+			return "", nil
+		}
+		return normalizeRemoteRepoPath(parts[1]), nil
+	}
+
+	parsed, err := url.Parse(remoteURL)
+	if err != nil {
+		return "", nil
+	}
+	if !strings.EqualFold(parsed.Hostname(), expectedHost) {
+		return "", nil
+	}
+	return normalizeRemoteRepoPath(parsed.Path), nil
+}
+
+func normalizeRemoteRepoPath(path string) string {
+	path = strings.TrimSpace(path)
+	path = strings.TrimPrefix(path, "/")
+	path = strings.TrimSuffix(path, ".git")
+	if strings.Count(path, "/") != 1 {
+		return ""
+	}
+	return path
+}

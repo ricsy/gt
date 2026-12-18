@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -24,6 +25,7 @@ const (
 type Client struct {
 	host       string
 	token      string
+	ctx        context.Context
 	HTTPClient *http.Client
 }
 
@@ -58,8 +60,34 @@ func (c *Client) Token() string {
 	return c.token
 }
 
+// WithContext returns a shallow copy of Client bound to ctx for subsequent requests.
+func (c *Client) WithContext(ctx context.Context) *Client {
+	cloned := *c
+	cloned.ctx = ctx
+	return &cloned
+}
+
+func (c *Client) defaultContext() context.Context {
+	if c.ctx != nil {
+		return c.ctx
+	}
+	return context.Background()
+}
+
+func (c *Client) requestContext(ctx context.Context) context.Context {
+	if ctx != nil {
+		return ctx
+	}
+	return c.defaultContext()
+}
+
 func (c *Client) Do(method, path string, body interface{}, response interface{}) error {
-	_, respBody, err := c.doRequest(method, path, body)
+	return c.DoContext(c.defaultContext(), method, path, body, response)
+}
+
+// DoContext performs an HTTP request bound to ctx and decodes the JSON response if provided.
+func (c *Client) DoContext(ctx context.Context, method, path string, body interface{}, response interface{}) error {
+	_, respBody, err := c.doRequest(ctx, method, path, body)
 	if err != nil {
 		return err
 	}
@@ -78,7 +106,7 @@ func (c *Client) Do(method, path string, body interface{}, response interface{})
 	return nil
 }
 
-func (c *Client) doRequest(method, path string, body interface{}) (http.Header, []byte, error) {
+func (c *Client) doRequest(ctx context.Context, method, path string, body interface{}) (http.Header, []byte, error) {
 	var reqBody io.Reader
 	if body != nil {
 		data, err := json.Marshal(body)
@@ -88,8 +116,8 @@ func (c *Client) doRequest(method, path string, body interface{}) (http.Header, 
 		reqBody = bytes.NewReader(data)
 	}
 
-	url := config.ApiUrl(c.host) + path
-	req, err := http.NewRequest(method, url, reqBody)
+	targetURL := config.ApiUrl(c.host) + path
+	req, err := http.NewRequestWithContext(c.requestContext(ctx), method, targetURL, reqBody)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to create request: %w", err)
 	}
@@ -119,6 +147,11 @@ func (c *Client) doRequest(method, path string, body interface{}) (http.Header, 
 
 // DoFromEndpoint performs an HTTP request from an Endpoint, auto-extracting method
 func (c *Client) DoFromEndpoint(e Endpoint, pathArgs []interface{}, body interface{}, response interface{}) error {
+	return c.DoFromEndpointContext(c.defaultContext(), e, pathArgs, body, response)
+}
+
+// DoFromEndpointContext performs an HTTP request from an Endpoint bound to ctx.
+func (c *Client) DoFromEndpointContext(ctx context.Context, e Endpoint, pathArgs []interface{}, body interface{}, response interface{}) error {
 	path := e.Build(pathArgs...)
 	if e.Method == GET && body != nil {
 		query, err := buildQueryFromRequest(body)
@@ -130,7 +163,7 @@ func (c *Client) DoFromEndpoint(e Endpoint, pathArgs []interface{}, body interfa
 		}
 		body = nil
 	}
-	return c.Do(string(e.Method), path, body, response)
+	return c.DoContext(ctx, string(e.Method), path, body, response)
 }
 
 // buildQueryFromRequest 将 GET 请求的结构化参数编码为查询字符串，避免被错误发送为请求体。

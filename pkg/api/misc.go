@@ -97,13 +97,12 @@ type SearchUsersOptions = response.SearchUsersOptions
 
 // SearchRepos searches repositories
 func (c *Client) SearchRepos(opts SearchReposOptions) ([]Repository, error) {
-	path := Search.SearchRepos.Path
 	query := buildSearchQuery("q", opts.Q, opts.Sort, opts.Order, opts.Page, opts.PerPage,
 		"owner", opts.Owner,
 		"fork", opts.Fork,
 		"language", opts.Language)
 	var repos []Repository
-	err := c.Do("GET", path+query, nil, &repos)
+	err := c.doFromEndpointWithQuery(Search.SearchRepos, nil, query, nil, &repos)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +111,6 @@ func (c *Client) SearchRepos(opts SearchReposOptions) ([]Repository, error) {
 
 // SearchIssues searches issues
 func (c *Client) SearchIssues(opts SearchIssuesOptions) ([]Issue, error) {
-	path := Search.SearchIssues.Path
 	query := buildSearchQuery("q", opts.Q, opts.Sort, opts.Order, opts.Page, opts.PerPage,
 		"repo", opts.Repo,
 		"language", opts.Language,
@@ -121,7 +119,7 @@ func (c *Client) SearchIssues(opts SearchIssuesOptions) ([]Issue, error) {
 		"author", opts.Author,
 		"assignee", opts.Assignee)
 	var issues []Issue
-	err := c.Do("GET", path+query, nil, &issues)
+	err := c.doFromEndpointWithQuery(Search.SearchIssues, nil, query, nil, &issues)
 	if err != nil {
 		return nil, err
 	}
@@ -130,10 +128,9 @@ func (c *Client) SearchIssues(opts SearchIssuesOptions) ([]Issue, error) {
 
 // SearchUsers searches users
 func (c *Client) SearchUsers(opts SearchUsersOptions) ([]User, error) {
-	path := Search.SearchUsers.Path
 	query := buildSearchQuery("q", opts.Q, opts.Sort, opts.Order, opts.Page, opts.PerPage)
 	var users []User
-	err := c.Do("GET", path+query, nil, &users)
+	err := c.doFromEndpointWithQuery(Search.SearchUsers, nil, query, nil, &users)
 	if err != nil {
 		return nil, err
 	}

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"strconv"
 
 	"github.com/ricsy/gt/pkg/api/response"
@@ -61,6 +62,13 @@ func (c *Client) DeleteRelease(owner, repo, tag string) error {
 	release, err := c.GetRelease(owner, repo, tag)
 	if err != nil {
 		return err
+	}
+	if release == nil || release.ID <= 0 {
+		var id int64
+		if release != nil {
+			id = release.ID
+		}
+		return fmt.Errorf("release for tag %q has invalid id %d", tag, id)
 	}
 	return c.DoFromEndpoint(Releases.Delete, []interface{}{owner, repo, release.ID}, nil, nil)
 }
@@ -132,13 +140,9 @@ type ListWebhooksOptions = response.ListWebhooksOptions
 
 // ListWebhooks lists webhooks for a repository
 func (c *Client) ListWebhooks(owner, repo string, opts ListWebhooksOptions) ([]Webhook, error) {
-	path := Webhooks.List.Build(owner, repo)
 	query := buildWebhookQuery(opts)
-	if query != "" {
-		path += "?" + query
-	}
 	var webhooks []Webhook
-	err := c.Do("GET", path, nil, &webhooks)
+	err := c.doFromEndpointWithQuery(Webhooks.List, []interface{}{owner, repo}, query, nil, &webhooks)
 	if err != nil {
 		return nil, err
 	}

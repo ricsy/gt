@@ -318,9 +318,8 @@ type UpdateMilestoneOptions = response.UpdateMilestoneOptions
 // ListMilestones lists milestones for a repo
 func (c *Client) ListMilestones(owner, repo string, opts ListMilestonesOptions) ([]response.Milestone, error) {
 	var milestones []response.Milestone
-	path := Milestones.List.Build(owner, repo)
 	query := buildMilestonesQuery(opts)
-	err := c.Do("GET", path+query, nil, &milestones)
+	err := c.doFromEndpointWithQuery(Milestones.List, []interface{}{owner, repo}, query, nil, &milestones)
 	if err != nil {
 		return nil, err
 	}

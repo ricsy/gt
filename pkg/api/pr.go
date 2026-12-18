@@ -43,13 +43,9 @@ type ListPRCommentsOptions = response.ListPRCommentsOptions
 
 // ListPRs lists pull requests in a repository
 func (c *Client) ListPRs(owner, repo string, opts ListPRsOptions) ([]PullRequest, error) {
-	path := PRs.List.Build(owner, repo)
 	query := buildPRQuery(opts)
-	if query != "" {
-		path += "?" + query
-	}
 	var prs []PullRequest
-	err := c.Do("GET", path, nil, &prs)
+	err := c.doFromEndpointWithQuery(PRs.List, []interface{}{owner, repo}, query, nil, &prs)
 	if err != nil {
 		return nil, err
 	}

@@ -1,6 +1,9 @@
 package response
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"fmt"
+)
 
 // ReleaseAsset represents a release asset
 type ReleaseAsset struct {
@@ -81,27 +84,35 @@ type Languages struct {
 	Languages map[string]int `json:"languages"`
 }
 
-// UnmarshalJSON 兼容空语言统计时的数组返回。
+// UnmarshalJSON 兼容空语言统计时的 null 或空数组返回，拒绝非空数组并保留对象解码原始错误。
 func (l *Languages) UnmarshalJSON(data []byte) error {
 	type languagesObject struct {
 		Languages map[string]int `json:"languages"`
 	}
 	var objectValue languagesObject
-	if err := json.Unmarshal(data, &objectValue); err == nil && objectValue.Languages != nil {
+	objErr := json.Unmarshal(data, &objectValue)
+	if objErr == nil {
+		if objectValue.Languages == nil {
+			l.Languages = map[string]int{}
+			return nil
+		}
 		l.Languages = objectValue.Languages
 		return nil
 	}
 
 	type languagesArray struct {
-		Languages []any `json:"languages"`
+		Languages []json.RawMessage `json:"languages"`
 	}
 	var arrayValue languagesArray
-	if err := json.Unmarshal(data, &arrayValue); err != nil {
-		return err
+	if arrErr := json.Unmarshal(data, &arrayValue); arrErr == nil && arrayValue.Languages != nil {
+		if len(arrayValue.Languages) == 0 {
+			l.Languages = map[string]int{}
+			return nil
+		}
+		return fmt.Errorf("unexpected non-empty languages array with %d elements", len(arrayValue.Languages))
 	}
 
-	l.Languages = map[string]int{}
-	return nil
+	return objErr
 }
 
 // Webhook represents a Gitee webhook

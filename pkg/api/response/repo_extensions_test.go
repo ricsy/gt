@@ -2,6 +2,8 @@ package response
 
 import (
 	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 )
 
@@ -45,21 +47,57 @@ func TestLanguagesUnmarshalJSON(t *testing.T) {
 		}
 	})
 
-	t.Run("invalid_json_returns_error [tc-004-2]", func(t *testing.T) {
+	t.Run("non_empty_array_returns_error", func(t *testing.T) {
 		cases := []struct {
 			name    string
 			payload []byte
 		}{
-			{name: "string_value", payload: []byte(`{"languages":"Go"}`)},
-			{name: "number_value", payload: []byte(`{"languages":42}`)},
-			{name: "malformed_json", payload: []byte(`{"languages":`)},
+			{name: "string_element", payload: []byte(`{"languages":["Go"]}`)},
+			{name: "number_elements", payload: []byte(`{"languages":[1,2]}`)},
+			{name: "null_element", payload: []byte(`{"languages":[null]}`)},
 		}
 
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
 				var languages Languages
-				if err := json.Unmarshal(tc.payload, &languages); err == nil {
+				err := json.Unmarshal(tc.payload, &languages)
+				if err == nil {
+					t.Fatalf("expected error for non-empty array payload %s, got nil (%+v)", string(tc.payload), languages)
+				}
+				if !strings.Contains(err.Error(), "non-empty languages array") {
+					t.Fatalf("unexpected error for %s: %v", string(tc.payload), err)
+				}
+			})
+		}
+	})
+
+	t.Run("invalid_json_returns_original_object_error [tc-004-2]", func(t *testing.T) {
+		cases := []struct {
+			name         string
+			payload      []byte
+			wantTypeHint string
+		}{
+			{name: "string_value", payload: []byte(`{"languages":"Go"}`), wantTypeHint: "map[string]int"},
+			{name: "number_value", payload: []byte(`{"languages":42}`), wantTypeHint: "map[string]int"},
+			{name: "wrong_map_value_type", payload: []byte(`{"languages":{"Go":"1200"}}`), wantTypeHint: "int"},
+			{name: "malformed_json", payload: []byte(`{"languages":`), wantTypeHint: ""},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				var languages Languages
+				err := json.Unmarshal(tc.payload, &languages)
+				if err == nil {
 					t.Fatalf("expected error for payload %s, got nil (%+v)", string(tc.payload), languages)
+				}
+				if tc.wantTypeHint != "" {
+					var typeErr *json.UnmarshalTypeError
+					if !errors.As(err, &typeErr) {
+						t.Fatalf("payload %s: expected *json.UnmarshalTypeError, got %T (%v)", string(tc.payload), err, err)
+					}
+					if typeErr.Type == nil || typeErr.Type.String() != tc.wantTypeHint {
+						t.Fatalf("payload %s: UnmarshalTypeError.Type = %v, want %q (err=%v)", string(tc.payload), typeErr.Type, tc.wantTypeHint, err)
+					}
 				}
 			})
 		}

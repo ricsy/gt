@@ -117,6 +117,15 @@ type ListRepoCommitsOptions struct {
 	PerPage int    `json:"per_page,omitempty"`
 }
 
+const (
+	// RepoVisibilityPrivate 表示私有仓库（0）。
+	RepoVisibilityPrivate = 0
+	// RepoVisibilityPublic 表示外部开源仓库（1）。
+	RepoVisibilityPublic = 1
+	// RepoVisibilityInternal 表示内部开源仓库（2）。
+	RepoVisibilityInternal = 2
+)
+
 // CreateRepoOptions contains options for creating a repository
 type CreateRepoOptions struct {
 	Name               string `json:"name"`
@@ -131,11 +140,11 @@ type CreateRepoOptions struct {
 	LicenseTemplate    string `json:"license_template,omitempty"`
 	Path               string `json:"path,omitempty"`
 	Namespace          string `json:"namespace,omitempty"`
-	Public             *bool  `json:"public,omitempty"`
+	Public             *int   `json:"public,omitempty"`
 	Outsourced         *bool  `json:"outsourced,omitempty"`
 	ProjectCreator     string `json:"project_creator,omitempty"`
 	Members            string `json:"members,omitempty"`
-	TemplateApplyScope int    `json:"template_apply_scope,omitempty"`
+	TemplateApplyScope string `json:"template_apply_scope,omitempty"`
 	Model              string `json:"model,omitempty"`
 	Enterprise         string `json:"enterprise,omitempty"`
 }

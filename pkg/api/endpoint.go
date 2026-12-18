@@ -1,6 +1,9 @@
 package api
 
-import "fmt"
+import (
+	"fmt"
+	"net/url"
+)
 
 // HTTPMethod represents an HTTP method
 type HTTPMethod string
@@ -19,9 +22,20 @@ type Endpoint struct {
 	Path   string
 }
 
-// Build builds the path with given args
+// Build builds the path with given args, escaping string path segments.
 func (e Endpoint) Build(args ...interface{}) string {
-	return fmt.Sprintf(e.Path, args...)
+	if len(args) == 0 {
+		return e.Path
+	}
+	escaped := make([]interface{}, len(args))
+	for i, arg := range args {
+		if s, ok := arg.(string); ok {
+			escaped[i] = url.PathEscape(s)
+		} else {
+			escaped[i] = arg
+		}
+	}
+	return fmt.Sprintf(e.Path, escaped...)
 }
 
 // EndpointGroup is a collection of endpoints for a resource

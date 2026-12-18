@@ -13,6 +13,12 @@ type Repository = response.Repository
 // CreateRepoOptions is an alias for response.CreateRepoOptions
 type CreateRepoOptions = response.CreateRepoOptions
 
+const (
+	RepoVisibilityPrivate  = response.RepoVisibilityPrivate
+	RepoVisibilityPublic   = response.RepoVisibilityPublic
+	RepoVisibilityInternal = response.RepoVisibilityInternal
+)
+
 // UpdateRepoOptions is an alias for response.UpdateRepoOptions
 type UpdateRepoOptions = response.UpdateRepoOptions
 
@@ -278,11 +284,11 @@ func (c *Client) GetBlob(owner, repo, sha string) (*Blob, error) {
 // GetTree gets a Git tree by SHA, branch, or commit.
 func (c *Client) GetTree(owner, repo, sha string, opts GetTreeOptions) (*Tree, error) {
 	var tree Tree
-	path := GitData.Tree.Build(owner, repo, sha)
+	query := ""
 	if opts.Recursive > 0 {
-		path += "?" + util.BuildQuery("recursive", strconv.Itoa(opts.Recursive))
+		query = util.BuildQuery("recursive", strconv.Itoa(opts.Recursive))
 	}
-	err := c.Do("GET", path, nil, &tree)
+	err := c.doFromEndpointWithQuery(GitData.Tree, []interface{}{owner, repo, sha}, query, nil, &tree)
 	if err != nil {
 		return nil, err
 	}

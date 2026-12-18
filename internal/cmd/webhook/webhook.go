@@ -76,11 +76,29 @@ func decodeMutationInput(values surface.CLIValues) (mutationInput, error) {
 	}, nil
 }
 
+func validateWebhookID(raw string) error {
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return err
+	}
+	if id <= 0 {
+		return fmt.Errorf("invalid webhook ID %d: must be positive", id)
+	}
+	return nil
+}
+
 func validateWebhookURL(input mutationInput) error {
 	if input.URL == "" {
 		return fmt.Errorf("url is required: use --url")
 	}
 	return nil
+}
+
+func validateWebhookUpdate(input mutationInput) error {
+	if err := validateWebhookURL(input); err != nil {
+		return err
+	}
+	return validateWebhookID(input.ID)
 }
 
 func resolveWebhookTarget(ctx context.Context, idStr, repoFlag string) (int64, string, string, *api.Client, error) {
@@ -107,6 +125,9 @@ func defineIDActionCommand(
 		Arguments: webhookIDArgList,
 		Options:   []surface.CLIOption{surfacecli.RepoOption("")},
 		Decode:    decodeIDInput,
+		Validate: func(input idInput) error {
+			return validateWebhookID(input.ID)
+		},
 		PlanSummary: func(input idInput) string {
 			return fmt.Sprintf("%s webhook #%s", planVerb, input.ID)
 		},
@@ -210,7 +231,7 @@ func SurfaceDeclarations() []surface.Declaration {
 			Arguments: webhookIDArgList,
 			Options:   mutationOptions(),
 			Decode:    decodeMutationInput,
-			Validate:  validateWebhookURL,
+			Validate:  validateWebhookUpdate,
 			PlanSummary: func(input mutationInput) string {
 				return fmt.Sprintf("Update webhook #%s to %s", input.ID, input.URL)
 			},

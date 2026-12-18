@@ -471,4 +471,40 @@ func TestPRWorkflowContracts(t *testing.T) {
 			}
 		})
 	})
+
+	t.Run("pr mutating --dry-run rejects invalid numbers states and missing fields", func(t *testing.T) {
+		cmdtest.IsolateConfigDir(t)
+		called := false
+		cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+			called = true
+			return nil, nil
+		})
+
+		cases := []struct {
+			name string
+			args []string
+			want string
+		}{
+			{name: "merge_bad_number", args: []string{"pr", "merge", "abc", "--repo", "gitee/demo", "--dry-run"}, want: "invalid PR number"},
+			{name: "merge_zero_number", args: []string{"pr", "merge", "0", "--repo", "gitee/demo", "--dry-run"}, want: "invalid PR number"},
+			{name: "state_bad_number", args: []string{"pr", "state", "abc", "--repo", "gitee/demo", "--state", "open", "--dry-run"}, want: "invalid PR number"},
+			{name: "state_invalid_value", args: []string{"pr", "state", "12", "--repo", "gitee/demo", "--state", "merged", "--dry-run"}, want: "invalid PR state"},
+			{name: "create_missing_title", args: []string{"pr", "create", "--repo", "gitee/demo", "--dry-run"}, want: "title is required"},
+			{name: "comment_missing_body", args: []string{"pr", "comment", "12", "--repo", "gitee/demo", "--dry-run"}, want: "body is required"},
+			{name: "close_bad_number", args: []string{"pr", "close", "bad", "--repo", "gitee/demo", "--dry-run"}, want: "invalid PR number"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), prGroup)
+				_, _, err := cmdtest.ExecuteCommand(root, tc.args...)
+				rendered := cmdtest.RenderCLIError(err)
+				if err == nil || !strings.Contains(rendered, tc.want) {
+					t.Fatalf("%v error = %q (raw: %v), want substring %q", tc.args, rendered, err, tc.want)
+				}
+			})
+		}
+		if called {
+			t.Fatal("dry-run validation failures must not issue HTTP calls")
+		}
+	})
 }

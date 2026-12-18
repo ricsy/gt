@@ -5,15 +5,29 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 
 	surface "github.com/ricsy/command-surface-go"
 	"github.com/ricsy/gt/internal/cmdruntime"
 	"github.com/ricsy/gt/internal/surfacecli"
-	"github.com/ricsy/gt/pkg/config"
+	pkgapi "github.com/ricsy/gt/pkg/api"
 )
+
+func validateAPIRequestInput(input apiRequestInput) error {
+	switch strings.ToUpper(strings.TrimSpace(input.Method)) {
+	case http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodHead, http.MethodOptions:
+	default:
+		return fmt.Errorf("unsupported HTTP method %q: expected GET, POST, PUT, PATCH, DELETE, HEAD, or OPTIONS", input.Method)
+	}
+	if err := pkgapi.ValidateRawPath(input.Path); err != nil {
+		return err
+	}
+	if input.Body != "" && !json.Valid([]byte(input.Body)) {
+		return fmt.Errorf("invalid JSON request body")
+	}
+	return nil
+}
 
 type apiRequestInput struct {
 	Method string `json:"method"`
@@ -68,45 +82,27 @@ Examples:
 					Raw:    surfacecli.BoolOption(values.Options, "raw"),
 				}, nil
 			},
+			Validate: validateAPIRequestInput,
 			PlanSummary: func(input apiRequestInput) string {
 				return fmt.Sprintf("Send %s request to %s", input.Method, input.Path)
 			},
 			Execute: func(input apiRequestInput, execCtx surface.ExecutionContext) (apiRequestOutput, error) {
-				client, err := cmdruntime.GetClient(execCtx.ContextOrBackground())
+				ctx := execCtx.ContextOrBackground()
+				client, err := cmdruntime.GetClient(ctx)
 				if err != nil {
 					return apiRequestOutput{}, err
 				}
-				token := client.Token()
-				targetURL := config.APIURL(cmdruntime.ResolveCommandHost()) + input.Path
-
-				var bodyReader io.Reader
+				var reqBody []byte
 				if input.Body != "" {
-					bodyReader = bytes.NewBufferString(input.Body)
+					reqBody = []byte(input.Body)
 				}
-
-				req, err := http.NewRequestWithContext(execCtx.ContextOrBackground(), input.Method, targetURL, bodyReader)
+				statusCode, _, respBody, err := client.DoRawContext(ctx, input.Method, input.Path, reqBody)
 				if err != nil {
 					return apiRequestOutput{}, err
-				}
-				req.Header.Set("Authorization", "token "+token)
-				req.Header.Set("Content-Type", "application/json")
-
-				resp, err := cmdruntime.NewCommandHTTPClient().Do(req)
-				if err != nil {
-					return apiRequestOutput{}, err
-				}
-				defer func() { _ = resp.Body.Close() }()
-
-				respBody, err := io.ReadAll(resp.Body)
-				if err != nil {
-					return apiRequestOutput{}, err
-				}
-				if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-					return apiRequestOutput{}, fmt.Errorf("unexpected status code: %d, body: %s", resp.StatusCode, string(respBody))
 				}
 
 				return apiRequestOutput{
-					StatusCode: resp.StatusCode,
+					StatusCode: statusCode,
 					Body:       string(respBody),
 					Raw:        input.Raw,
 				}, nil

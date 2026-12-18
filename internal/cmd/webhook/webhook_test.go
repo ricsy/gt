@@ -253,3 +253,37 @@ func TestWebhookExecutionContracts(t *testing.T) {
 		})
 	}
 }
+
+func TestWebhookDryRunRejectsInvalidID(t *testing.T) {
+	called := false
+	cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+		called = true
+		return nil, nil
+	})
+
+	cases := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "delete_non_numeric", args: []string{"webhook", "delete", "bad", "--repo", "gitee/demo", "--dry-run"}, want: "invalid syntax"},
+		{name: "delete_non_positive", args: []string{"webhook", "delete", "0", "--repo", "gitee/demo", "--dry-run"}, want: "must be positive"},
+		{name: "update_non_numeric", args: []string{"webhook", "update", "bad", "--repo", "gitee/demo", "--url", "https://example.com", "--dry-run"}, want: "invalid syntax"},
+		{name: "test_non_numeric", args: []string{"webhook", "test", "bad", "--repo", "gitee/demo", "--dry-run"}, want: "invalid syntax"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(),
+				cobraadapter.Group{Path: []string{"webhook"}, Short: "Manage webhooks", RunHelp: true},
+			)
+			_, _, err := cmdtest.ExecuteCommand(root, tc.args...)
+			rendered := cmdtest.RenderCLIError(err)
+			if err == nil || !strings.Contains(rendered, tc.want) {
+				t.Fatalf("%v error = %q (raw: %v), want substring %q", tc.args, rendered, err, tc.want)
+			}
+		})
+	}
+	if called {
+		t.Fatal("webhook dry-run validation failures must not perform HTTP calls")
+	}
+}

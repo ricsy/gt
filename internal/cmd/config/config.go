@@ -5,9 +5,26 @@ import (
 	"fmt"
 
 	surface "github.com/ricsy/command-surface-go"
+	"github.com/ricsy/gt/internal/cmdruntime"
 	"github.com/ricsy/gt/internal/surfacecli"
 	pkgconfig "github.com/ricsy/gt/pkg/config"
 )
+
+func validateConfigSetInput(input configSetInput) error {
+	switch input.Key {
+	case "default_repo", "default_owner", "default_host", "repo_scope_namespace":
+		return nil
+	case "repo_scope_mode":
+		switch input.Value {
+		case cmdruntime.RepoScopeModeNone, cmdruntime.RepoScopeModePersonal, cmdruntime.RepoScopeModeOrg:
+			return nil
+		default:
+			return fmt.Errorf("invalid repo_scope_mode %q: expected personal, org, or empty", input.Value)
+		}
+	default:
+		return fmt.Errorf("unknown key: %s", input.Key)
+	}
+}
 
 type configGetInput struct {
 	Key string `json:"key"`
@@ -89,6 +106,7 @@ func SurfaceDeclarations() []surface.Declaration {
 					Value: surfacecli.Argument(values, "value"),
 				}, nil
 			},
+			Validate: validateConfigSetInput,
 			PlanSummary: func(input configSetInput) string {
 				return fmt.Sprintf("Set config %s", input.Key)
 			},

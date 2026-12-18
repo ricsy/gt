@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	surface "github.com/ricsy/command-surface-go"
 	"github.com/ricsy/gt/internal/cmdruntime"
@@ -36,8 +37,9 @@ type issueViewInput struct {
 }
 
 type issueViewOutput struct {
-	Issue    *api.Issue         `json:"issue"`
-	Comments []api.IssueComment `json:"comments,omitempty"`
+	Issue           *api.Issue         `json:"issue"`
+	Comments        []api.IssueComment `json:"comments,omitempty"`
+	CommentsWarning string             `json:"comments_warning,omitempty"`
 }
 
 type issueCreateInput struct {
@@ -179,13 +181,16 @@ func issueViewDeclaration() surface.Declaration {
 				return issueViewOutput{}, fmt.Errorf("failed to get issue: %w", err)
 			}
 			var comments []api.IssueComment
+			var commentsWarning string
 			if issue.Comments > 0 {
 				loaded, err := client.ListIssueComments(input.Owner, input.Repo, input.Number)
-				if err == nil && len(loaded) > 0 {
+				if err != nil {
+					commentsWarning = err.Error()
+				} else if len(loaded) > 0 {
 					comments = loaded
 				}
 			}
-			return issueViewOutput{Issue: issue, Comments: comments}, nil
+			return issueViewOutput{Issue: issue, Comments: comments, CommentsWarning: commentsWarning}, nil
 		},
 		RenderText: func(output issueViewOutput, context surface.CLITextContext) error {
 			issue := output.Issue
@@ -205,8 +210,11 @@ func issueViewDeclaration() surface.Declaration {
 			if len(output.Comments) > 0 {
 				_, _ = fmt.Fprintln(w, "--- Comments ---")
 				for _, c := range output.Comments {
-					_, _ = fmt.Fprintf(w, "[%s] %s: %s", c.CreatedAt, c.User.Login, c.Body)
+					_, _ = fmt.Fprintf(w, "[%s] %s: %s\n", c.CreatedAt, c.User.Login, strings.TrimRight(c.Body, "\r\n"))
 				}
+			}
+			if output.CommentsWarning != "" && context.ErrWriter != nil {
+				_, _ = fmt.Fprintf(context.ErrWriter, "Warning: failed to load issue comments: %s\n", output.CommentsWarning)
 			}
 			return nil
 		},
@@ -363,6 +371,18 @@ func readIssueBody(stdin io.Reader, path string) (string, error) {
 	return string(body), nil
 }
 
+func validateIssueStateInput(input issueStateInput) error {
+	if strings.TrimSpace(input.Number) == "" {
+		return fmt.Errorf("issue number cannot be empty")
+	}
+	switch api.IssueState(input.State) {
+	case api.IssueStateOpen, api.IssueStateClosed, api.IssueStateProgressing, api.IssueStateRejected:
+		return nil
+	default:
+		return fmt.Errorf("invalid issue state %q: expected open, closed, progressing, or rejected", input.State)
+	}
+}
+
 func issueStateDeclaration() surface.Declaration {
 	options := append(surfacecli.OwnerRepoOptions(),
 		surface.CLIOption{Name: "state", Shorthand: "s", Description: "Target state (open, closed, progressing, rejected)", Kind: surface.CLIValueString, Required: true},
@@ -383,6 +403,7 @@ func issueStateDeclaration() surface.Declaration {
 				State:  surfacecli.StringOption(values.Options, "state"),
 			}, nil
 		},
+		Validate: validateIssueStateInput,
 		PlanSummary: func(input issueStateInput) string {
 			return fmt.Sprintf("Set issue #%s state to %s", input.Number, input.State)
 		},

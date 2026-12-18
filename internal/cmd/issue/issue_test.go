@@ -256,6 +256,63 @@ func TestIssueWorkflowContracts(t *testing.T) {
 		}
 	})
 
+	t.Run("issue view separates multiple comments by newline and warns on comment load failure", func(t *testing.T) {
+		cmdtest.IsolateConfigDir(t)
+
+		t.Run("multiple_comments_newline_separated", func(t *testing.T) {
+			cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+				switch req.URL.Path {
+				case "/api/v5/repos/gitee/demo/issues/I100":
+					return cmdtest.JSONResponse(http.StatusOK, `{"number":"I100","title":"Multi","state":"open","comments":2,"body":"Details","created_at":"2026-01-01T00:00:00Z","user":{"login":"alice"}}`), nil
+				case "/api/v5/repos/gitee/demo/issues/I100/comments":
+					return cmdtest.JSONResponse(http.StatusOK, `[{"id":1,"body":"First","created_at":"2026-01-02T00:00:00Z","user":{"login":"alice"}},{"id":2,"body":"Second","created_at":"2026-01-03T00:00:00Z","user":{"login":"bob"}}]`), nil
+				default:
+					t.Fatalf("unexpected path: %s", req.URL.Path)
+					return nil, nil
+				}
+			})
+
+			_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), issueGroup)
+			stdout, stderr, err := cmdtest.ExecuteCommand(root, "issue", "view", "I100", "--owner", "gitee", "--repo", "demo")
+			if err != nil {
+				t.Fatalf("issue view error = %v", err)
+			}
+			wantBlock := "[2026-01-02T00:00:00Z] alice: First\n[2026-01-03T00:00:00Z] bob: Second\n"
+			if !strings.Contains(stdout, wantBlock) {
+				t.Fatalf("expected newline-separated comments %q, got:\n%s", wantBlock, stdout)
+			}
+			if stderr != "" {
+				t.Fatalf("expected empty stderr when comments succeed, got %q", stderr)
+			}
+		})
+
+		t.Run("comment_fetch_failure_warns_to_stderr", func(t *testing.T) {
+			cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+				switch req.URL.Path {
+				case "/api/v5/repos/gitee/demo/issues/I100":
+					return cmdtest.JSONResponse(http.StatusOK, `{"number":"I100","title":"Partial","state":"open","comments":2,"body":"Details","created_at":"2026-01-01T00:00:00Z","user":{"login":"alice"}}`), nil
+				case "/api/v5/repos/gitee/demo/issues/I100/comments":
+					return cmdtest.JSONResponse(http.StatusInternalServerError, `{"message":"comments unavailable"}`), nil
+				default:
+					t.Fatalf("unexpected path: %s", req.URL.Path)
+					return nil, nil
+				}
+			})
+
+			_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), issueGroup)
+			stdout, stderr, err := cmdtest.ExecuteCommand(root, "issue", "view", "I100", "--owner", "gitee", "--repo", "demo")
+			if err != nil {
+				t.Fatalf("issue view error = %v", err)
+			}
+			if !strings.Contains(stdout, "#I100 Partial") {
+				t.Fatalf("expected issue body even if comments fail, got:\n%s", stdout)
+			}
+			if !strings.Contains(stderr, "Warning: failed to load issue comments:") {
+				t.Fatalf("expected stderr warning when comments fetch fails, got %q", stderr)
+			}
+		})
+	})
+
 	t.Run("issue create normal and dry-run [tc-006-3]", func(t *testing.T) {
 		cmdtest.IsolateConfigDir(t)
 
@@ -343,7 +400,19 @@ func TestIssueWorkflowContracts(t *testing.T) {
 			}
 
 			_, root2 := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), issueGroup)
-			stdout, _, err := cmdtest.ExecuteCommand(root2, "issue", "state", "I100", "--owner", "gitee", "--repo", "demo", "--state", "invalid")
+			stdout, _, err := cmdtest.ExecuteCommand(root2, "issue", "state", "I100", "--owner", "gitee", "--repo", "demo", "--state", "invalid", "--dry-run")
+			if rendered := cmdtest.RenderCLIError(err); err == nil || !strings.Contains(rendered, "invalid issue state") {
+				t.Fatalf("expected local invalid issue state error on dry-run, got %q (raw: %v)", rendered, err)
+			}
+			if called {
+				t.Fatal("invalid --state must fail in Validate before HTTP call")
+			}
+			if stdout != "" {
+				t.Fatalf("expected empty stdout on error, got %q", stdout)
+			}
+
+			_, root3 := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), issueGroup)
+			stdout, _, err = cmdtest.ExecuteCommand(root3, "issue", "state", "I100", "--owner", "gitee", "--repo", "demo", "--state", "closed")
 			if rendered := cmdtest.RenderCLIError(err); err == nil || !strings.Contains(rendered, "400") || !strings.Contains(rendered, "invalid state") {
 				t.Fatalf("expected remote 400 error, got %q (raw: %v)", rendered, err)
 			}

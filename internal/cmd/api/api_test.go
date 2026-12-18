@@ -12,6 +12,7 @@ import (
 	surface "github.com/ricsy/command-surface-go"
 	"github.com/ricsy/gt/internal/cmdruntime"
 	"github.com/ricsy/gt/internal/cmdtest"
+	pkgapi "github.com/ricsy/gt/pkg/api"
 	"github.com/ricsy/gt/pkg/auth"
 	"github.com/ricsy/gt/pkg/config"
 )
@@ -146,7 +147,7 @@ func TestAPIExecutionContract(t *testing.T) {
 		if _, _, err := cmdtest.ExecuteCommand(rootPost, "api", "post", "/repos/gitee/demo/issues", "--body", `{"title":"Bug"}`); err != nil {
 			t.Fatalf("api POST error = %v", err)
 		}
-		if gotMethod != http.MethodPost || gotPath != "/api/v5/repos/gitee/demo/issues" || gotContentType != "application/json" || gotReqBody != `{"title":"Bug"}` {
+		if gotMethod != http.MethodPost || gotPath != "/api/v5/repos/gitee/demo/issues" || !strings.HasPrefix(gotContentType, "application/json") || gotReqBody != `{"title":"Bug"}` {
 			t.Fatalf("unexpected POST request: method=%s path=%s ct=%q body=%q", gotMethod, gotPath, gotContentType, gotReqBody)
 		}
 	})
@@ -172,6 +173,80 @@ func TestAPIExecutionContract(t *testing.T) {
 		_, rootNoAuth := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations())
 		if _, _, err := cmdtest.ExecuteCommand(rootNoAuth, "api", "GET", "/user"); err == nil || !strings.Contains(cmdtest.RenderCLIError(err), "authentication required") {
 			t.Fatalf("api unauthenticated error = %v, want authentication required", err)
+		}
+	})
+
+	t.Run("api --dry-run rejects invalid method path and body before HTTP", func(t *testing.T) {
+		cmdtest.IsolateConfigDir(t)
+		called := false
+		cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+			called = true
+			return nil, nil
+		})
+
+		cases := []struct {
+			name string
+			args []string
+			want string
+		}{
+			{name: "bad_method", args: []string{"api", "TRACE", "/user", "--dry-run"}, want: "unsupported HTTP method"},
+			{name: "no_leading_slash", args: []string{"api", "GET", "user", "--dry-run"}, want: "must start with '/'"},
+			{name: "path_traversal", args: []string{"api", "GET", "/repos/../user", "--dry-run"}, want: "path traversal"},
+			{name: "embedded_scheme", args: []string{"api", "GET", "/http://evil.example/x", "--dry-run"}, want: "URL scheme"},
+			{name: "whitespace_in_path", args: []string{"api", "GET", "/user name", "--dry-run"}, want: "must not contain whitespace"},
+			{name: "control_char_in_path", args: []string{"api", "GET", "/user\nfoo", "--dry-run"}, want: "must not contain whitespace or control characters"},
+			{name: "invalid_json_body", args: []string{"api", "POST", "/user", "--body", "{bad-json", "--dry-run"}, want: "invalid JSON request body"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations())
+				_, _, err := cmdtest.ExecuteCommand(root, tc.args...)
+				rendered := cmdtest.RenderCLIError(err)
+				if err == nil || !strings.Contains(rendered, tc.want) {
+					t.Fatalf("%v error = %q (raw: %v), want substring %q", tc.args, rendered, err, tc.want)
+				}
+			})
+		}
+		// 放行合法 Git range compare 路径（含 "..."）。
+		_, rootCompare := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations())
+		if _, _, err := cmdtest.ExecuteCommand(rootCompare, "api", "GET", "/repos/gitee/demo/compare/main...dev", "--dry-run"); err != nil {
+			t.Fatalf("valid compare path rejected: %v", err)
+		}
+		if called {
+			t.Fatal("invalid or dry-run api requests must not perform HTTP calls")
+		}
+	})
+
+	t.Run("api truncates and redacts non-2xx error body and enforces 10MB response cap", func(t *testing.T) {
+		cmdtest.IsolateConfigDir(t)
+		t.Setenv("GITEE_TOKEN", "super-secret-api-token-99")
+
+		longErrBody := "secret=super-secret-api-token-99 " + strings.Repeat("x", 2048)
+		cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+			return cmdtest.JSONResponse(http.StatusInternalServerError, longErrBody), nil
+		})
+		t.Setenv("GITEE_TOKEN", "super-secret-api-token-99")
+		_, rootErr := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations())
+		_, _, err := cmdtest.ExecuteCommand(rootErr, "api", "GET", "/user")
+		rendered := cmdtest.RenderCLIError(err)
+		if err == nil || !strings.Contains(rendered, "unexpected status code: 500") || len(rendered) >= len(longErrBody) {
+			t.Fatalf("expected truncated 500 error, got len=%d: %q", len(rendered), rendered)
+		}
+		if strings.Contains(rendered, "super-secret-api-token-99") {
+			t.Fatalf("error body must redact token, got: %q", rendered)
+		}
+
+		cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(strings.Repeat("a", int(pkgapi.MaxResponseBytes)+16))),
+			}, nil
+		})
+		_, rootBig := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations())
+		_, _, err = cmdtest.ExecuteCommand(rootBig, "api", "GET", "/user")
+		if rendered := cmdtest.RenderCLIError(err); err == nil || !strings.Contains(rendered, "exceeds") {
+			t.Fatalf("expected size limit error, got: %q (raw: %v)", rendered, err)
 		}
 	})
 }

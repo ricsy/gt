@@ -156,4 +156,22 @@ func TestConfigCommandContract(t *testing.T) {
 			t.Fatalf("config.yml should not be written on unknown key error, stat err = %v", err)
 		}
 	})
+
+	t.Run("config set --dry-run rejects unknown key and invalid repo_scope_mode", func(t *testing.T) {
+		cmdtest.IsolateConfigDir(t)
+
+		_, runUnknown := newRoot(t)
+		if err := runUnknown("config", "set", "unknown_setting", "val", "--dry-run"); err == nil || !strings.Contains(cmdtest.RenderCLIError(err), "unknown key:") {
+			t.Fatalf("config set unknown key --dry-run = %q, want unknown key error", cmdtest.RenderCLIError(err))
+		}
+
+		_, runBadScope := newRoot(t)
+		if err := runBadScope("config", "set", "repo_scope_mode", "invalid_mode", "--dry-run"); err == nil || !strings.Contains(cmdtest.RenderCLIError(err), "invalid repo_scope_mode") {
+			t.Fatalf("config set invalid repo_scope_mode --dry-run = %q, want invalid repo_scope_mode error", cmdtest.RenderCLIError(err))
+		}
+
+		if _, err := os.Stat(pkgconfig.File()); !os.IsNotExist(err) {
+			t.Fatalf("config.yml must not be created on dry-run validation failure, stat err = %v", err)
+		}
+	})
 }

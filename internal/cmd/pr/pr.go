@@ -3,12 +3,33 @@ package pr
 import (
 	"fmt"
 	"strconv"
+	"strings"
 
 	surface "github.com/ricsy/command-surface-go"
 	"github.com/ricsy/gt/internal/cmdruntime"
 	"github.com/ricsy/gt/internal/surfacecli"
 	"github.com/ricsy/gt/pkg/api"
 )
+
+func validatePRNumber(raw string) error {
+	number, err := strconv.Atoi(raw)
+	if err != nil {
+		return fmt.Errorf("invalid PR number: %w", err)
+	}
+	if number <= 0 {
+		return fmt.Errorf("invalid PR number: %d must be positive", number)
+	}
+	return nil
+}
+
+func validatePRTargetState(state string) error {
+	switch api.PRState(state) {
+	case api.PRStateOpen, api.PRStateClosed:
+		return nil
+	default:
+		return fmt.Errorf("invalid PR state %q: expected open or closed", state)
+	}
+}
 
 type prListInput struct {
 	Repo  string `json:"repo,omitempty"`
@@ -128,6 +149,9 @@ func prViewDeclaration() surface.Declaration {
 				Number: surfacecli.Argument(values, "number"),
 			}, nil
 		},
+		Validate: func(input prNumberInput) error {
+			return validatePRNumber(input.Number)
+		},
 		Handler: func(input prNumberInput, execCtx surface.ExecutionContext) (*api.PullRequest, error) {
 			owner, repo, client, err := cmdruntime.ResolveRepoClient(execCtx.ContextOrBackground(), input.Repo)
 			if err != nil {
@@ -175,6 +199,12 @@ func prCreateDeclaration() surface.Declaration {
 				Base:  surfacecli.StringOption(values.Options, "base"),
 			}, nil
 		},
+		Validate: func(input prCreateInput) error {
+			if strings.TrimSpace(input.Title) == "" {
+				return fmt.Errorf("title is required: use --title")
+			}
+			return nil
+		},
 		PlanSummary: func(input prCreateInput) string {
 			return fmt.Sprintf("Create pull request %q", input.Title)
 		},
@@ -216,6 +246,9 @@ func prMergeDeclaration() surface.Declaration {
 				PassGates: surfacecli.BoolOption(values.Options, "pass-gates"),
 				Force:     surfacecli.BoolOption(values.Options, "force"),
 			}, nil
+		},
+		Validate: func(input prMergeInput) error {
+			return validatePRNumber(input.Number)
 		},
 		PlanSummary: func(input prMergeInput) string {
 			return fmt.Sprintf("Merge pull request #%s", input.Number)
@@ -266,6 +299,9 @@ func prReviewDeclaration() surface.Declaration {
 				Force:  surfacecli.BoolOption(values.Options, "force"),
 			}, nil
 		},
+		Validate: func(input prGateInput) error {
+			return validatePRNumber(input.Number)
+		},
 		PlanSummary: func(input prGateInput) string {
 			return fmt.Sprintf("Pass review for PR #%s", input.Number)
 		},
@@ -307,6 +343,9 @@ func prTestDeclaration() surface.Declaration {
 				Force:  surfacecli.BoolOption(values.Options, "force"),
 			}, nil
 		},
+		Validate: func(input prGateInput) error {
+			return validatePRNumber(input.Number)
+		},
 		PlanSummary: func(input prGateInput) string {
 			return fmt.Sprintf("Pass test for PR #%s", input.Number)
 		},
@@ -343,6 +382,9 @@ func prCloseDeclaration() surface.Declaration {
 				Repo:   surfacecli.StringOption(values.Options, "repo"),
 				Number: surfacecli.Argument(values, "number"),
 			}, nil
+		},
+		Validate: func(input prNumberInput) error {
+			return validatePRNumber(input.Number)
 		},
 		PlanSummary: func(input prNumberInput) string {
 			return fmt.Sprintf("Close pull request #%s", input.Number)
@@ -384,6 +426,15 @@ func prCommentDeclaration() surface.Declaration {
 				Number: surfacecli.Argument(values, "number"),
 				Body:   surfacecli.StringOption(values.Options, "body"),
 			}, nil
+		},
+		Validate: func(input prCommentInput) error {
+			if err := validatePRNumber(input.Number); err != nil {
+				return err
+			}
+			if strings.TrimSpace(input.Body) == "" {
+				return fmt.Errorf("body is required: use --body")
+			}
+			return nil
 		},
 		PlanSummary: func(input prCommentInput) string {
 			return fmt.Sprintf("Comment on pull request #%s", input.Number)
@@ -428,6 +479,12 @@ func prStateDeclaration() surface.Declaration {
 				Number: surfacecli.Argument(values, "number"),
 				State:  surfacecli.StringOption(values.Options, "state"),
 			}, nil
+		},
+		Validate: func(input prStateInput) error {
+			if err := validatePRNumber(input.Number); err != nil {
+				return err
+			}
+			return validatePRTargetState(input.State)
 		},
 		PlanSummary: func(input prStateInput) string {
 			return fmt.Sprintf("Set pull request #%s state to %s", input.Number, input.State)

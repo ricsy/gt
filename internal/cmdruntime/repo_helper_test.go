@@ -3,6 +3,7 @@ package cmdruntime
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 
@@ -216,4 +217,70 @@ func TestRepoHelperResolutionAndClientContract(t *testing.T) {
 			t.Fatalf("ResolveRepoClient() = %s/%s token=%q", owner, repoName, client.Token())
 		}
 	})
+}
+
+func TestResolveCommandHostStrictFailClosedAndValidation(t *testing.T) {
+	setupRemoteResolveTest(t, false, "", nil)
+	t.Setenv("GT_HOST", "")
+	t.Setenv("GT_REPO", "")
+	t.Setenv("GITEE_TOKEN", "runtime-tok-fail-closed")
+
+	// 损坏的 config.yml 必须 fail-closed，绝不回落到公网 gitee.com
+	if err := os.WriteFile(config.File(), []byte("default_host: [corrupt\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile(corrupt config) error = %v", err)
+	}
+	if host, err := ResolveCommandHostStrict(); err == nil {
+		t.Fatalf("ResolveCommandHostStrict(corrupt config) = %q, want error", host)
+	}
+	if _, err := GetClient(context.Background()); err == nil || strings.Contains(err.Error(), "authentication required") {
+		t.Fatalf("GetClient(corrupt config) error = %v, want config load error", err)
+	}
+	if _, _, err := ResolveRepoFlag(context.Background(), ""); err == nil {
+		t.Fatal("ResolveRepoFlag(corrupt config) error = nil, want config load error")
+	}
+
+	// 显式非法 --host / GT_HOST 被 ValidateHost 拒绝
+	t.Setenv("GT_HOST", "https://gitee.com")
+	if _, err := ResolveCommandHostStrict(); err == nil {
+		t.Fatal("ResolveCommandHostStrict(GT_HOST with scheme) error = nil, want error")
+	}
+	t.Setenv("GT_HOST", "")
+	CommandHost = "gitee.com/evil"
+	if _, err := ResolveCommandHostStrict(); err == nil {
+		t.Fatal("ResolveCommandHostStrict(CommandHost with path) error = nil, want error")
+	}
+
+	// 合法值通过
+	CommandHost = "gitee.example.com:8443"
+	got, err := ResolveCommandHostStrict()
+	if err != nil || got != "gitee.example.com:8443" {
+		t.Fatalf("ResolveCommandHostStrict(valid) = (%q, %v), want (gitee.example.com:8443, nil)", got, err)
+	}
+}
+
+func TestResolveRepoRejectsInvalidSegments(t *testing.T) {
+	setupRemoteResolveTest(t, false, "", nil)
+	t.Setenv("GT_REPO_SCOPE_MODE", "")
+	t.Setenv("GT_REPO_SCOPE_NAMESPACE", "")
+
+	badInputs := []string{
+		"../repo",
+		"owner/..",
+		"owner/foo..bar",
+		"owner/repo?x=1",
+		"owner/repo#frag",
+		"owner/my repo",
+		" owner/repo",
+		"owner/repo ",
+		"owner/repo\n",
+		"owner/repo\r",
+		"owner/repo\x00",
+		"owner/sub/repo",
+		"owner/sub\\repo",
+	}
+	for _, bad := range badInputs {
+		if owner, repo, err := ResolveRepo(bad); err == nil {
+			t.Errorf("ResolveRepo(%q) = (%q, %q, nil), want error", bad, owner, repo)
+		}
+	}
 }

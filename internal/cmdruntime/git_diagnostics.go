@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
+	"os"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -44,13 +46,49 @@ func MaskToken(token string) string {
 	if token == "" {
 		return ""
 	}
-	if len(token) <= 4 {
-		return strings.Repeat("*", len(token))
+	runes := []rune(token)
+	if len(runes) <= 4 {
+		return strings.Repeat("*", len(runes))
 	}
-	return token[:2] + strings.Repeat("*", len(token)-4) + token[len(token)-2:]
+	return string(runes[:2]) + strings.Repeat("*", len(runes)-4) + string(runes[len(runes)-2:])
 }
 
+func validateGitCredentialField(name, value string) error {
+	if strings.ContainsAny(value, "\r\n\x00") {
+		return fmt.Errorf("invalid git credential %s: must not contain CR, LF, or NUL", name)
+	}
+	return nil
+}
+
+func validateGitPositionalArg(name, value string) error {
+	if value == "" {
+		return fmt.Errorf("invalid git %s: must not be empty", name)
+	}
+	if strings.HasPrefix(value, "-") {
+		return fmt.Errorf("invalid git %s %q: must not start with '-'", name, value)
+	}
+	if strings.ContainsAny(value, "\r\n\x00") {
+		return fmt.Errorf("invalid git %s: must not contain CR, LF, or NUL", name)
+	}
+	return nil
+}
+
+var (
+	execGitCommand    = runGitCommand
+	execCmdkeyCommand = runCmdkeyCommand
+)
+
 var GitCredentialApprove = func(ctx context.Context, host, username, token string) error {
+	if err := validateGitCredentialField("host", host); err != nil {
+		return err
+	}
+	if err := validateGitCredentialField("username", username); err != nil {
+		return err
+	}
+	if err := validateGitCredentialField("token", token); err != nil {
+		return err
+	}
+
 	payload := strings.Join([]string{
 		"protocol=https",
 		fmt.Sprintf("host=%s", host),
@@ -59,14 +97,18 @@ var GitCredentialApprove = func(ctx context.Context, host, username, token strin
 		"",
 	}, "\n")
 
-	if _, err := runGitCommand(ctx, strings.NewReader(payload), "credential", "approve"); err != nil {
+	if _, err := execGitCommand(ctx, strings.NewReader(payload), "credential", "approve"); err != nil {
 		return fmt.Errorf("git credential approve failed: %w", err)
 	}
 	return nil
 }
 
 var GitCredentialFill = func(ctx context.Context, host string) (config.HostAuth, error) {
-	output, err := runGitCommand(
+	if err := validateGitCredentialField("host", host); err != nil {
+		return config.HostAuth{}, err
+	}
+
+	output, err := execGitCommand(
 		ctx,
 		strings.NewReader(strings.Join([]string{
 			"protocol=https",
@@ -82,6 +124,7 @@ var GitCredentialFill = func(ctx context.Context, host string) (config.HostAuth,
 
 	result := config.HostAuth{}
 	for _, line := range strings.Split(output, "\n") {
+		line = strings.TrimSuffix(line, "\r")
 		key, value, ok := strings.Cut(line, "=")
 		if !ok {
 			continue
@@ -101,6 +144,13 @@ var GitCredentialFill = func(ctx context.Context, host string) (config.HostAuth,
 }
 
 var GitCredentialReject = func(ctx context.Context, host, username string) error {
+	if err := validateGitCredentialField("host", host); err != nil {
+		return err
+	}
+	if err := validateGitCredentialField("username", username); err != nil {
+		return err
+	}
+
 	lines := []string{
 		"protocol=https",
 		fmt.Sprintf("host=%s", host),
@@ -110,12 +160,12 @@ var GitCredentialReject = func(ctx context.Context, host, username string) error
 	}
 	lines = append(lines, "")
 
-	_, err := runGitCommand(ctx, strings.NewReader(strings.Join(lines, "\n")), "credential", "reject")
+	_, err := execGitCommand(ctx, strings.NewReader(strings.Join(lines, "\n")), "credential", "reject")
 	return err
 }
 
 var GitCredentialHelperGet = func(ctx context.Context) (string, error) {
-	output, err := runGitCommand(ctx, nil, "config", "--get", "credential.helper")
+	output, err := execGitCommand(ctx, nil, "config", "--get", "credential.helper")
 	if err != nil {
 		return "", err
 	}
@@ -127,18 +177,22 @@ var GitCredentialTargetsList = func(ctx context.Context, host string) ([]Credent
 		return nil, nil
 	}
 
-	output, err := runCmdkeyCommand(ctx, "/list")
+	output, err := execCmdkeyCommand(ctx, "/list")
 	if err != nil {
 		return nil, err
 	}
 
+	return parseCmdkeyTargets(output, host), nil
+}
+
+func parseCmdkeyTargets(output, expectedHost string) []CredentialTarget {
 	var targets []CredentialTarget
 	var current *CredentialTarget
 	for _, rawLine := range strings.Split(output, "\n") {
 		line := strings.TrimSpace(strings.ReplaceAll(rawLine, "\r", ""))
 		if strings.HasPrefix(line, "Target:") {
 			target := strings.TrimSpace(strings.TrimPrefix(line, "Target:"))
-			if strings.Contains(target, host) {
+			if matchCredentialTargetHost(target, expectedHost) {
 				targets = append(targets, CredentialTarget{Target: target})
 				current = &targets[len(targets)-1]
 			} else {
@@ -150,47 +204,123 @@ var GitCredentialTargetsList = func(ctx context.Context, host string) ([]Credent
 			current.User = strings.TrimSpace(strings.TrimPrefix(line, "User:"))
 		}
 	}
-	return targets, nil
+	return targets
+}
+
+func matchCredentialTargetHost(target, expectedHost string) bool {
+	expectedHost = strings.TrimSpace(expectedHost)
+	if expectedHost == "" {
+		return false
+	}
+	expectedURL, err := url.Parse("https://" + expectedHost)
+	if err != nil || expectedURL.Hostname() == "" {
+		return false
+	}
+	expectedHostname := expectedURL.Hostname()
+	expectedPort := expectedURL.Port()
+
+	candidate := strings.TrimSpace(target)
+	if candidate == "" {
+		return false
+	}
+	if idx := strings.Index(candidate, ":target="); idx >= 0 {
+		prefix := candidate[:idx]
+		if !strings.Contains(prefix, "://") {
+			candidate = candidate[idx+len(":target="):]
+		}
+	}
+	if len(candidate) >= 4 && strings.EqualFold(candidate[:4], "git:") {
+		candidate = candidate[4:]
+	}
+
+	var parsed *url.URL
+	if strings.Contains(candidate, "://") {
+		parsed, err = url.Parse(candidate)
+		if err != nil {
+			return false
+		}
+	} else {
+		parsed, err = url.Parse("https://" + candidate)
+		if err != nil {
+			return false
+		}
+	}
+
+	if !strings.EqualFold(parsed.Hostname(), expectedHostname) {
+		return false
+	}
+	parsedPort := parsed.Port()
+	if expectedPort != "" {
+		return parsedPort == expectedPort
+	}
+	if parsedPort == "" {
+		return true
+	}
+	return strings.EqualFold(parsed.Scheme, "https") && parsedPort == "443"
 }
 
 var GitCredentialTargetDelete = func(ctx context.Context, target string) error {
 	if runtime.GOOS != "windows" {
 		return nil
 	}
-	_, err := runCmdkeyCommand(ctx, "/delete:"+target)
+	_, err := execCmdkeyCommand(ctx, "/delete:"+target)
 	return err
 }
 
 var GitLsRemote = func(ctx context.Context, target string) error {
-	_, err := runGitCommand(ctx, nil, "ls-remote", target)
+	if err := validateGitPositionalArg("target", target); err != nil {
+		return err
+	}
+	_, err := execGitCommand(ctx, nil, "ls-remote", "--", target)
 	return err
 }
 
 var GitRemoteGetURL = func(ctx context.Context, name string) (string, error) {
-	return runGitCommand(ctx, nil, "remote", "get-url", name)
+	if err := validateGitPositionalArg("remote name", name); err != nil {
+		return "", err
+	}
+	return execGitCommand(ctx, nil, "remote", "get-url", "--", name)
 }
 
 var GitRemoteSetURL = func(ctx context.Context, name, target string) error {
-	_, err := runGitCommand(ctx, nil, "remote", "set-url", name, target)
+	if err := validateGitPositionalArg("remote name", name); err != nil {
+		return err
+	}
+	if err := validateGitPositionalArg("remote url", target); err != nil {
+		return err
+	}
+	_, err := execGitCommand(ctx, nil, "remote", "set-url", "--", name, target)
 	return err
 }
 
 var GitRemoteAdd = func(ctx context.Context, name, target string) error {
-	_, err := runGitCommand(ctx, nil, "remote", "add", name, target)
+	if err := validateGitPositionalArg("remote name", name); err != nil {
+		return err
+	}
+	if err := validateGitPositionalArg("remote url", target); err != nil {
+		return err
+	}
+	_, err := execGitCommand(ctx, nil, "remote", "add", "--", name, target)
 	return err
 }
 
 var GitCurrentBranch = func(ctx context.Context) (string, error) {
-	return runGitCommand(ctx, nil, "branch", "--show-current")
+	return execGitCommand(ctx, nil, "branch", "--show-current")
 }
 
 var GitPushUpstream = func(ctx context.Context, remote, branch string) error {
-	_, err := runGitCommand(ctx, nil, "push", "-u", remote, branch)
+	if err := validateGitPositionalArg("remote", remote); err != nil {
+		return err
+	}
+	if err := validateGitPositionalArg("branch", branch); err != nil {
+		return err
+	}
+	_, err := execGitCommand(ctx, nil, "push", "-u", "--", remote, branch)
 	return err
 }
 
 var GitIsInsideWorkTree = func(ctx context.Context) (bool, error) {
-	output, err := runGitCommand(ctx, nil, "rev-parse", "--is-inside-work-tree")
+	output, err := execGitCommand(ctx, nil, "rev-parse", "--is-inside-work-tree")
 	if err != nil {
 		if strings.Contains(err.Error(), "not a git repository") {
 			return false, nil
@@ -293,13 +423,19 @@ func RunAuthDoctor(ctx context.Context, host string) (AuthDoctorReport, error) {
 	return report, nil
 }
 
-func runGitCommand(ctx context.Context, stdin *strings.Reader, args ...string) (string, error) {
-	runCtx, cancel := SubprocessContext(ctx)
-	defer cancel()
-	cmd := exec.CommandContext(runCtx, "git", args...) // #nosec G204 -- invokes fixed git binary with structured subcommand args
+func buildGitCommand(ctx context.Context, stdin *strings.Reader, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "git", args...) // #nosec G204 -- invokes fixed git binary with structured subcommand args
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
 	if stdin != nil {
 		cmd.Stdin = stdin
 	}
+	return cmd
+}
+
+func runGitCommand(ctx context.Context, stdin *strings.Reader, args ...string) (string, error) {
+	runCtx, cancel := SubprocessContext(ctx)
+	defer cancel()
+	cmd := buildGitCommand(runCtx, stdin, args...)
 	return executeSubprocessOutput(runCtx, cmd)
 }
 

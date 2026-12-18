@@ -5,8 +5,10 @@ import (
 	"strings"
 	"testing"
 
+	cobraadapter "github.com/ricsy/command-surface-go/adapter/cobra"
 	"github.com/ricsy/gt/internal/cmdruntime"
 	"github.com/ricsy/gt/internal/cmdtest"
+	"github.com/ricsy/gt/pkg/config"
 )
 
 func TestNewSurfaceBuildsAndBindsAllCommandGroups(t *testing.T) {
@@ -78,4 +80,74 @@ func TestRequestTimeoutDoesNotLeakAcrossRuns(t *testing.T) {
 	if cmdruntime.RequestTimeout != cmdruntime.NewCommandHTTPClient().Timeout || cmdruntime.RequestTimeout.Seconds() != 30 {
 		t.Fatalf("expected RequestTimeout reset to default 30s, got %s", cmdruntime.RequestTimeout)
 	}
+}
+
+func TestCommandSurfaceV024Contracts(t *testing.T) {
+	t.Run("mismatched plan-hash is rejected without side effects", func(t *testing.T) {
+		cmdtest.IsolateConfigDir(t)
+		root := NewRootCommand()
+		root.SetOut(new(bytes.Buffer))
+		root.SetErr(new(bytes.Buffer))
+		root.SetArgs([]string{"config", "set", "default_owner", "gitee", "--plan-hash", "deadbeef", "--json"})
+
+		err := root.Execute()
+		if err == nil {
+			t.Fatal("expected plan-hash conflict error, got nil")
+		}
+		cfg, loadErr := config.LoadConfig()
+		if loadErr != nil {
+			t.Fatalf("LoadConfig() error = %v", loadErr)
+		}
+		if cfg.DefaultOwner != "" {
+			t.Fatalf("config mutated despite plan-hash conflict: DefaultOwner = %q", cfg.DefaultOwner)
+		}
+	})
+
+	t.Run("unknown config key diagnostic is not over-redacted", func(t *testing.T) {
+		cmdtest.IsolateConfigDir(t)
+		root := NewRootCommand()
+		root.SetOut(new(bytes.Buffer))
+		errBuf := new(bytes.Buffer)
+		root.SetErr(errBuf)
+		root.SetArgs([]string{"config", "get", "no_such_key"})
+
+		err := root.Execute()
+		if err == nil {
+			t.Fatal("expected error for unknown config key")
+		}
+		cobraadapter.WriteError(errBuf, err)
+		if !strings.Contains(errBuf.String(), "unknown key: no_such_key") {
+			t.Fatalf("expected unredacted unknown key diagnostic, got %q", errBuf.String())
+		}
+	})
+
+	t.Run("json and format text conflict returns exit code 2", func(t *testing.T) {
+		root := NewRootCommand()
+		root.SetOut(new(bytes.Buffer))
+		root.SetErr(new(bytes.Buffer))
+		root.SetArgs([]string{"version", "--json", "--format", "text"})
+
+		err := root.Execute()
+		if err == nil {
+			t.Fatal("expected format conflict error")
+		}
+		if code := cobraadapter.ExitCode(err); code != 2 {
+			t.Fatalf("ExitCode = %d, want 2 (err=%v)", code, err)
+		}
+	})
+
+	t.Run("conflicting duplicate single-value option returns exit code 2", func(t *testing.T) {
+		root := NewRootCommand()
+		root.SetOut(new(bytes.Buffer))
+		root.SetErr(new(bytes.Buffer))
+		root.SetArgs([]string{"issue", "list", "-o", "gitee", "-o", "other"})
+
+		err := root.Execute()
+		if err == nil {
+			t.Fatal("expected conflicting duplicate option error")
+		}
+		if code := cobraadapter.ExitCode(err); code != 2 {
+			t.Fatalf("ExitCode = %d, want 2 (err=%v)", code, err)
+		}
+	})
 }

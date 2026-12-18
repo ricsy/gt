@@ -68,7 +68,11 @@ func LoadRepoScope() (RepoScope, error) {
 
 // ResolvePersonalRepoOwner 返回当前已认证用户的登录名。
 func ResolvePersonalRepoOwner() (string, error) {
-	authInfo, err := auth.GetAuth(ResolveCommandHost())
+	host, err := ResolveCommandHostStrict()
+	if err != nil {
+		return "", err
+	}
+	authInfo, err := auth.GetAuth(host)
 	if err != nil {
 		return "", err
 	}

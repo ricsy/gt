@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"unicode"
 
 	"github.com/ricsy/gt/pkg/api"
 	"github.com/ricsy/gt/pkg/auth"
@@ -19,7 +20,10 @@ type RepoResolver func(context.Context, string) (string, string, error)
 
 // GetClient 使用显式上下文、当前解析主机与已保存凭据构造 API Client。
 func GetClient(ctx context.Context) (*api.Client, error) {
-	host := ResolveCommandHost()
+	host, err := ResolveCommandHostStrict()
+	if err != nil {
+		return nil, err
+	}
 	token, err := auth.GetToken(host)
 	if err != nil {
 		return nil, fmt.Errorf("authentication required: %w", err)
@@ -45,6 +49,32 @@ func ResolveRepoClient(ctx context.Context, repoFlag string) (string, string, *a
 	return ResolveRepoClientWith(ctx, repoFlag, ResolveRepoFlag)
 }
 
+// ResolveCommandHostStrict 按 --host -> GT_HOST -> default_host -> config.DefaultHost 严格解析并校验主机。
+// 当 config.yml 读取返回非 os.IsNotExist 错误时 fail-closed 返回错误，绝不静默回落公网默认主机。
+func ResolveCommandHostStrict() (string, error) {
+	host := ""
+	if CommandHost != "" {
+		host = CommandHost
+	} else if envHost := os.Getenv("GT_HOST"); envHost != "" {
+		host = envHost
+	} else {
+		cfg, err := config.LoadConfig()
+		if err != nil && !os.IsNotExist(err) {
+			return "", fmt.Errorf("failed to load config: %w", err)
+		}
+		if cfg != nil && cfg.DefaultHost != "" {
+			host = cfg.DefaultHost
+		} else {
+			host = config.DefaultHost
+		}
+	}
+
+	if err := config.ValidateHost(host); err != nil {
+		return "", err
+	}
+	return host, nil
+}
+
 // ResolveCommandHost 按 --host -> GT_HOST -> default_host -> config.DefaultHost 解析主机。
 func ResolveCommandHost() string {
 	if CommandHost != "" {
@@ -67,14 +97,21 @@ func ResolveRepoFlag(ctx context.Context, repoFlag string) (owner, repoName stri
 		repo = os.Getenv("GT_REPO")
 	}
 	if repo == "" {
-		repo, err = ResolveRepoFromGitRemote(ctx, ResolveCommandHost())
+		host, hostErr := ResolveCommandHostStrict()
+		if hostErr != nil {
+			return "", "", hostErr
+		}
+		repo, err = ResolveRepoFromGitRemote(ctx, host)
 		if err != nil {
 			return "", "", err
 		}
 	}
 	if repo == "" {
 		cfg, loadErr := config.LoadConfig()
-		if loadErr == nil && cfg.DefaultRepo != "" {
+		if loadErr != nil && !os.IsNotExist(loadErr) {
+			return "", "", fmt.Errorf("failed to load config: %w", loadErr)
+		}
+		if cfg != nil && cfg.DefaultRepo != "" {
 			repo = cfg.DefaultRepo
 		}
 	}
@@ -87,7 +124,6 @@ func ResolveRepo(repo string) (owner, repoName string, err error) {
 		return "", "", fmt.Errorf("repo is required: use --repo, set GT_REPO, or configure default_repo")
 	}
 
-	repo = strings.TrimSpace(repo)
 	if !strings.Contains(repo, "/") {
 		defaultOwner, err := ResolveDefaultRepoOwner()
 		if err != nil {
@@ -105,10 +141,34 @@ func ResolveRepo(repo string) (owner, repoName string, err error) {
 	if owner == "" || repoName == "" {
 		return "", "", fmt.Errorf("invalid repo format: owner/repo expected")
 	}
+	if err := validateRepoSegment("owner", owner); err != nil {
+		return "", "", err
+	}
+	if err := validateRepoSegment("repo", repoName); err != nil {
+		return "", "", err
+	}
 	if err := EnforceRepoScopeOwner(owner); err != nil {
 		return "", "", err
 	}
 	return owner, repoName, nil
+}
+
+func validateRepoSegment(label, value string) error {
+	if value == "" {
+		return fmt.Errorf("invalid %s: must not be empty", label)
+	}
+	if strings.Contains(value, "..") {
+		return fmt.Errorf("invalid %s %q: must not contain '..'", label, value)
+	}
+	if strings.ContainsAny(value, "?#/\\") {
+		return fmt.Errorf("invalid %s %q: contains forbidden character", label, value)
+	}
+	for _, r := range value {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return fmt.Errorf("invalid %s %q: contains whitespace or control character", label, value)
+		}
+	}
+	return nil
 }
 
 // ResolveRepoFromGitRemote 从当前工作树 origin 远端地址解析同主机的 owner/repo。

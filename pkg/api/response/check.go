@@ -96,6 +96,11 @@ type UpdateCheckRunOptions struct {
 	Name                         string   `json:"name,omitempty"`
 }
 
+type ListCheckRunAnnotationsOptions struct {
+	Page    int `json:"page,omitempty"`
+	PerPage int `json:"per_page,omitempty"`
+}
+
 type ListCheckRunsOptions struct {
 	PullRequestID int    `json:"pull_request_id,omitempty"`
 	CheckName     string `json:"check_name,omitempty"`

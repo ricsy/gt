@@ -468,10 +468,10 @@ func TestClient_MigratedQueryEndpoints(t *testing.T) {
 		{
 			name:      "repo-events",
 			wantPath:  "/api/v5/repos/gitee/demo/events",
-			wantQuery: "page=2&per_page=10",
+			wantQuery: "limit=10&prev_id=42",
 			respJSON:  `[]`,
 			call: func(c *Client) error {
-				_, err := c.ListRepoEvents("gitee", "demo", ListActivityOptions{Page: 2, PerPage: 10})
+				_, err := c.ListRepoEvents("gitee", "demo", ListEventsOptions{PrevID: 42, Limit: 10})
 				return err
 			},
 		},
@@ -511,7 +511,7 @@ func TestClient_MigratedQueryEndpoints(t *testing.T) {
 			wantQuery: "page=3&per_page=15",
 			respJSON:  `[]`,
 			call: func(c *Client) error {
-				_, err := c.ListSubscribers("gitee", "demo", ListActivityOptions{Page: 3, PerPage: 15})
+				_, err := c.ListSubscribers("gitee", "demo", ListSubscribersOptions{Page: 3, PerPage: 15})
 				return err
 			},
 		},
@@ -580,6 +580,19 @@ func TestClient_MigratedQueryEndpoints(t *testing.T) {
 			},
 		},
 		{
+			name:      "check-run-annotations-with-pagination",
+			wantPath:  "/api/v5/repos/gitee/demo/check-runs/12/annotations",
+			wantQuery: "page=2&per_page=30",
+			respJSON:  `[]`,
+			call: func(c *Client) error {
+				_, err := c.GetCheckRunAnnotations("gitee", "demo", 12, ListCheckRunAnnotationsOptions{
+					Page:    2,
+					PerPage: 30,
+				})
+				return err
+			},
+		},
+		{
 			name:      "check-runs-with-filters",
 			wantPath:  "/api/v5/repos/gitee/demo/commits/main/check-runs",
 			wantQuery: "check_name=ci&filter=latest&page=1&per_page=20&pull_request_id=7&status=completed",
@@ -597,14 +610,27 @@ func TestClient_MigratedQueryEndpoints(t *testing.T) {
 			},
 		},
 		{
-			name:      "activity-subscriptions-with-sort-and-cursor",
-			wantPath:  "/api/v5/users/alice/subscriptions",
-			wantQuery: "direction=desc&limit=20&page=1&per_page=10&prev_id=99&sort=last_push",
+			name:      "activity-self-subscriptions-with-pagination-and-sort",
+			wantPath:  "/api/v5/user/subscriptions",
+			wantQuery: "direction=asc&page=2&per_page=25&sort=last_push",
 			respJSON:  `[]`,
 			call: func(c *Client) error {
-				_, err := c.ListUserSubscriptions("alice", ListActivityOptions{
-					Page:      1,
-					PerPage:   10,
+				_, err := c.ListSubscriptions(ListSubscriptionsOptions{
+					Sort:      "last_push",
+					Direction: "asc",
+					Page:      2,
+					PerPage:   25,
+				})
+				return err
+			},
+		},
+		{
+			name:      "activity-subscriptions-with-sort-and-cursor",
+			wantPath:  "/api/v5/users/alice/subscriptions",
+			wantQuery: "direction=desc&limit=20&prev_id=99&sort=last_push",
+			respJSON:  `[]`,
+			call: func(c *Client) error {
+				_, err := c.ListUserSubscriptions("alice", ListUserSubscriptionsOptions{
 					PrevID:    99,
 					Limit:     20,
 					Sort:      "last_push",

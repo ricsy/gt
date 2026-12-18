@@ -1,15 +1,15 @@
 package api
 
-import (
-	"github.com/ricsy/gt/pkg/api/response"
-	"github.com/ricsy/gt/pkg/util"
-)
+import "github.com/ricsy/gt/pkg/api/response"
 
 // CreateCheckRunOptions is an alias for response.CreateCheckRunOptions
 type CreateCheckRunOptions = response.CreateCheckRunOptions
 
 // UpdateCheckRunOptions is an alias for response.UpdateCheckRunOptions
 type UpdateCheckRunOptions = response.UpdateCheckRunOptions
+
+// ListCheckRunAnnotationsOptions is an alias for response.ListCheckRunAnnotationsOptions
+type ListCheckRunAnnotationsOptions = response.ListCheckRunAnnotationsOptions
 
 // ListCheckRunsOptions is an alias for response.ListCheckRunsOptions
 type ListCheckRunsOptions = response.ListCheckRunsOptions
@@ -45,10 +45,9 @@ func (c *Client) UpdateCheckRun(owner, repo string, checkRunID int64, opts Updat
 }
 
 // GetCheckRunAnnotations gets annotations for a check run
-func (c *Client) GetCheckRunAnnotations(owner, repo string, checkRunID int64, opts ListCheckRunsOptions) ([]response.CheckAnnotation, error) {
+func (c *Client) GetCheckRunAnnotations(owner, repo string, checkRunID int64, opts ListCheckRunAnnotationsOptions) ([]response.CheckAnnotation, error) {
 	var annotations []response.CheckAnnotation
-	query := util.BuildQuery(paginationParams(opts.Page, opts.PerPage)...)
-	err := c.doFromEndpointWithQuery(CheckRuns.GetAnnotations, []interface{}{owner, repo, checkRunID}, query, nil, &annotations)
+	err := c.DoFromEndpoint(CheckRuns.GetAnnotations, []interface{}{owner, repo, checkRunID}, opts, &annotations)
 	if err != nil {
 		return nil, err
 	}

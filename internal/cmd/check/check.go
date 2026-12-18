@@ -256,7 +256,7 @@ func SurfaceDeclarations() []surface.Declaration {
 				if err != nil {
 					return nil, err
 				}
-				annotations, err := client.GetCheckRunAnnotations(input.Owner, input.Repo, checkRunID, api.ListCheckRunsOptions{
+				annotations, err := client.GetCheckRunAnnotations(input.Owner, input.Repo, checkRunID, api.ListCheckRunAnnotationsOptions{
 					Page:    input.Page,
 					PerPage: input.PerPage,
 				})

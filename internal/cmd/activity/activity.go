@@ -16,14 +16,15 @@ type eventsInput struct {
 	Public   bool   `json:"public,omitempty"`
 	Received bool   `json:"received,omitempty"`
 	Network  bool   `json:"network,omitempty"`
-	Page     int    `json:"page,omitempty"`
 	PerPage  int    `json:"per_page,omitempty"`
+	PrevID   int    `json:"prev_id,omitempty"`
 }
 
 type watchListInput struct {
 	Username string `json:"username,omitempty"`
 	Page     int    `json:"page,omitempty"`
 	PerPage  int    `json:"per_page,omitempty"`
+	PrevID   int    `json:"prev_id,omitempty"`
 }
 
 type repoInput struct {
@@ -85,7 +86,7 @@ func SurfaceDeclarations() []surface.Declaration {
 			Arguments: []surface.CLIArgument{
 				{Name: "username", Description: "Username", Required: false},
 			},
-			Options: append(surfacecli.PaginationOptions(),
+			Options: append(surfacecli.CursorPaginationOptions("Cursor ID of the last event from the previous page"),
 				surfacecli.RepoOption(""),
 				surface.CLIOption{Name: "org", Description: "Organization login", Kind: surface.CLIValueString},
 				surface.CLIOption{Name: "public", Description: "List only public events", Kind: surface.CLIValueBool},
@@ -100,8 +101,8 @@ func SurfaceDeclarations() []surface.Declaration {
 					Public:   surfacecli.BoolOption(values.Options, "public"),
 					Received: surfacecli.BoolOption(values.Options, "received"),
 					Network:  surfacecli.BoolOption(values.Options, "network"),
-					Page:     surfacecli.IntOption(values.Options, "page"),
 					PerPage:  surfacecli.IntOption(values.Options, "per-page"),
+					PrevID:   surfacecli.IntOption(values.Options, "prev-id"),
 				}, nil
 			},
 			Handler: func(input eventsInput, execCtx surface.ExecutionContext) ([]api.Event, error) {
@@ -109,7 +110,7 @@ func SurfaceDeclarations() []surface.Declaration {
 				if err != nil {
 					return nil, err
 				}
-				opts := api.ListActivityOptions{Page: input.Page, PerPage: input.PerPage}
+				opts := api.ListEventsOptions{PrevID: input.PrevID, Limit: input.PerPage}
 
 				switch {
 				case input.Repo != "":
@@ -148,24 +149,32 @@ func SurfaceDeclarations() []surface.Declaration {
 			Arguments: []surface.CLIArgument{
 				{Name: "username", Description: "Username", Required: false},
 			},
-			Options: surfacecli.PaginationOptions(),
+			Options: append(surfacecli.PaginationOptions(),
+				surface.CLIOption{Name: "prev-id", Description: "Cursor ID of the last repository from the previous page (for [username])", Kind: surface.CLIValueInt},
+			),
 			Decode: func(values surface.CLIValues) (watchListInput, error) {
 				return watchListInput{
 					Username: surfacecli.Argument(values, "username"),
 					Page:     surfacecli.IntOption(values.Options, "page"),
 					PerPage:  surfacecli.IntOption(values.Options, "per-page"),
+					PrevID:   surfacecli.IntOption(values.Options, "prev-id"),
 				}, nil
 			},
 			Handler: func(input watchListInput, execCtx surface.ExecutionContext) ([]api.Repository, error) {
+				if input.Username != "" && input.Page != 0 {
+					return nil, fmt.Errorf("--page is not supported when listing another user's subscriptions (cursor-based pagination); use --prev-id and --per-page instead")
+				}
+				if input.Username == "" && input.PrevID != 0 {
+					return nil, fmt.Errorf("--prev-id is only supported when listing another user's subscriptions; use --page and --per-page instead")
+				}
 				client, err := cmdruntime.GetClient(execCtx.ContextOrBackground())
 				if err != nil {
 					return nil, err
 				}
-				opts := api.ListActivityOptions{Page: input.Page, PerPage: input.PerPage}
 				if input.Username != "" {
-					return client.ListUserSubscriptions(input.Username, opts)
+					return client.ListUserSubscriptions(input.Username, api.ListUserSubscriptionsOptions{PrevID: input.PrevID, Limit: input.PerPage})
 				}
-				return client.ListSubscriptions(opts)
+				return client.ListSubscriptions(api.ListSubscriptionsOptions{Page: input.Page, PerPage: input.PerPage})
 			},
 			RenderText: func(repos []api.Repository, context surface.CLITextContext) error {
 				for _, repo := range repos {
@@ -213,7 +222,7 @@ func SurfaceDeclarations() []surface.Declaration {
 				if err != nil {
 					return nil, err
 				}
-				return client.ListSubscribers(owner, repoName, api.ListActivityOptions{
+				return client.ListSubscribers(owner, repoName, api.ListSubscribersOptions{
 					Page:    input.Page,
 					PerPage: input.PerPage,
 				})

@@ -42,7 +42,9 @@ func SubprocessContext(parent context.Context) (context.Context, context.CancelF
 
 // NewCommandAPIClient 使用显式上下文与当前超时设置构造已认证 API Client。
 func NewCommandAPIClient(ctx context.Context, host, token string) *api.Client {
-	return api.NewClientWithTimeout(host, token, RequestTimeout).WithContext(ctx)
+	client := api.NewClientWithTimeout(host, token, RequestTimeout).WithContext(ctx)
+	client.HTTPClient = NewCommandHTTPClient()
+	return client
 }
 
 // NewCommandHTTPClient 使用当前超时设置构造标准 HTTP Client。

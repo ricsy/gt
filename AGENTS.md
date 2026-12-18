@@ -60,7 +60,7 @@ pkg/util/            # 共享工具
 `Client` 结构体封装了对 Gitee API v5 的 HTTP 调用。所有 API 路径都必须通过
 `config.APIURL(host)` 生成，不允许硬编码。认证头格式为 `Authorization: token <token>`。
 
-每个领域（issue、pr、repo、org、release）都在 `pkg/api/` 下拥有独立文件。
+核心领域与相关子域（如 `issue`、`pr`、`repo`、`repo_extensions`、`org`、`activity`、`misc`、`user`、`check`）在 `pkg/api/` 与 `pkg/api/response/` 下保持镜像分布，避免单目录文件数膨胀。
 
 ### 认证流程（`pkg/auth/auth.go`）
 
@@ -77,7 +77,7 @@ pkg/util/            # 共享工具
 
 - 所有命令处理函数都使用 `cmdruntime.GetClient(ctx)` + `cmdruntime.ResolveRepoFlag(ctx, flag)`（或 `cmdruntime.ResolveRepoClient(ctx, flag)`），将 `execCtx.ContextOrBackground()` 显式贯穿 `cmdruntime` 与 `pkg/api`，不要直接调用
   `auth.GetToken` + `api.NewClient`
-- 公共选项声明优先复用 `internal/surfacecli` 的 `OwnerRepoOptions()`、`RepoOption()`、`PaginationOptions()`、`HostOption()`
+- 公共选项声明优先复用 `internal/surfacecli` 的 `OwnerRepoOptions()`、`RepoOption()`、`PaginationOptions()`、`CursorPaginationOptions()`、`HostOption()`
 - URL 构造统一通过 `config.APIURL(host)`，不要硬编码 `https://gitee.com`
 - Issue / PR 状态过滤统一使用 `api.IssueStateOpen` / `api.PRStateOpen` 等状态常量（不要手写裸字符串 `"open"`）
 

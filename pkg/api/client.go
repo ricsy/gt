@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ricsy/gt/pkg/config"
+	"github.com/ricsy/gt/pkg/util"
 )
 
 const (
@@ -280,4 +281,27 @@ func formatQueryValue(value reflect.Value) string {
 	default:
 		return fmt.Sprint(value.Interface())
 	}
+}
+
+func (c *Client) doFromEndpointWithQuery(e Endpoint, pathArgs []interface{}, query string, body interface{}, response interface{}) error {
+	return c.doFromEndpointContextWithQuery(c.defaultContext(), e, pathArgs, query, body, response)
+}
+
+func buildOptionalQuery(params ...string) string {
+	query := util.BuildQuery(params...)
+	if query == "" {
+		return ""
+	}
+	return "?" + query
+}
+
+func paginationParams(page, perPage int) []string {
+	var params []string
+	if page > 0 {
+		params = append(params, "page", strconv.Itoa(page))
+	}
+	if perPage > 0 {
+		params = append(params, "per_page", strconv.Itoa(perPage))
+	}
+	return params
 }

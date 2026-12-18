@@ -1,7 +1,6 @@
 package milestone
 
 import (
-	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -24,21 +23,7 @@ type milestoneListInput struct {
 }
 
 type milestoneListOutput struct {
-	Milestones []api.Milestone `json:"milestones"`
-	projected  any
-}
-
-func (o milestoneListOutput) MarshalJSON() ([]byte, error) {
-	if o.projected != nil {
-		return json.Marshal(o.projected)
-	}
-	milestones := o.Milestones
-	if milestones == nil {
-		milestones = []api.Milestone{}
-	}
-	return json.Marshal(struct {
-		Milestones []api.Milestone `json:"milestones"`
-	}{Milestones: milestones})
+	Milestones []api.Milestone `json:"milestones" projection:"items"`
 }
 
 type milestoneNumberInput struct {
@@ -87,7 +72,7 @@ func milestoneListDeclaration() surface.Declaration {
 	)
 	options = append(options, surfacecli.PaginationOptions()...)
 	options = append(options, surfacecli.FieldsOption())
-	return surfacecli.DefineReadCommand(surfacecli.ReadSpec[milestoneListInput, milestoneListOutput]{
+	return surfacecli.DefineReadCommand(surfacecli.ReadSpec[milestoneListInput, surfacecli.ProjectedOutput[milestoneListOutput]]{
 		ID:      "milestone.list",
 		Summary: "List milestones",
 		Path:    []string{"milestone", "list"},
@@ -108,16 +93,12 @@ func milestoneListDeclaration() surface.Declaration {
 			if err := surfacecli.ValidatePagination(input.Page, input.PerPage); err != nil {
 				return err
 			}
-			if input.Fields == "" {
-				return nil
-			}
-			_, err := surfacecli.ParseFields(input.Fields)
-			return err
+			return surfacecli.ValidateFields(input.Fields)
 		},
-		Handler: func(input milestoneListInput, execCtx surface.ExecutionContext) (milestoneListOutput, error) {
+		Handler: func(input milestoneListInput, execCtx surface.ExecutionContext) (surfacecli.ProjectedOutput[milestoneListOutput], error) {
 			owner, repo, client, err := cmdruntime.ResolveOwnerRepoClient(execCtx.ContextOrBackground(), input.Owner, input.Repo)
 			if err != nil {
-				return milestoneListOutput{}, err
+				return surfacecli.ProjectedOutput[milestoneListOutput]{}, err
 			}
 			milestones, err := client.ListMilestones(owner, repo, api.ListMilestonesOptions{
 				State:     input.State,
@@ -127,30 +108,19 @@ func milestoneListDeclaration() surface.Declaration {
 				PerPage:   input.PerPage,
 			})
 			if err != nil {
-				return milestoneListOutput{}, fmt.Errorf("failed to list milestones: %w", err)
+				return surfacecli.ProjectedOutput[milestoneListOutput]{}, fmt.Errorf("failed to list milestones: %w", err)
 			}
-			out := milestoneListOutput{Milestones: milestones}
-			if input.Fields != "" {
-				items := milestones
-				if items == nil {
-					items = []api.Milestone{}
-				}
-				projected, err := surfacecli.ProjectFields(items, input.Fields)
-				if err != nil {
-					return milestoneListOutput{}, err
-				}
-				out.projected = struct {
-					Milestones any `json:"milestones"`
-				}{Milestones: projected}
+			if milestones == nil {
+				milestones = []api.Milestone{}
 			}
-			return out, nil
+			return surfacecli.WrapProjectedOutput(milestoneListOutput{Milestones: milestones}, input.Fields)
 		},
-		RenderText: func(output milestoneListOutput, context surface.CLITextContext) error {
-			if len(output.Milestones) == 0 {
+		RenderText: func(output surfacecli.ProjectedOutput[milestoneListOutput], context surface.CLITextContext) error {
+			if len(output.Value.Milestones) == 0 {
 				_, err := fmt.Fprintln(context.Writer, "No milestones found")
 				return err
 			}
-			for _, m := range output.Milestones {
+			for _, m := range output.Value.Milestones {
 				if _, err := fmt.Fprintf(context.Writer, "#%d [%s] %s (due: %s)\n", m.Number, m.State, m.Title, m.DueOn); err != nil {
 					return err
 				}

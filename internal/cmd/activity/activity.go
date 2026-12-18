@@ -304,15 +304,25 @@ func SurfaceDeclarations() []surface.Declaration {
 					PerPage: surfacecli.IntOption(values.Options, "per-page"),
 				}, nil
 			},
+			Validate: func(input subscribersInput) error {
+				return surfacecli.ValidatePagination(input.Page, input.PerPage)
+			},
 			Handler: func(input subscribersInput, execCtx surface.ExecutionContext) ([]api.User, error) {
 				owner, repoName, client, err := cmdruntime.ResolveRepoClient(execCtx.ContextOrBackground(), input.Repo)
 				if err != nil {
 					return nil, err
 				}
-				return client.ListSubscribers(owner, repoName, api.ListSubscribersOptions{
+				users, err := client.ListSubscribers(owner, repoName, api.ListSubscribersOptions{
 					Page:    input.Page,
 					PerPage: input.PerPage,
 				})
+				if err != nil {
+					return nil, err
+				}
+				if users == nil {
+					users = []api.User{}
+				}
+				return users, nil
 			},
 			RenderText: func(users []api.User, context surface.CLITextContext) error {
 				for _, user := range users {

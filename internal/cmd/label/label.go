@@ -1,7 +1,6 @@
 package label
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
@@ -40,21 +39,14 @@ type labelUpdateInput struct {
 }
 
 type labelListOutput struct {
-	Labels    []api.Label `json:"labels"`
-	projected any
+	Labels []api.Label `json:"labels" projection:"items"`
 }
 
-func (o labelListOutput) MarshalJSON() ([]byte, error) {
-	if o.projected != nil {
-		return json.Marshal(o.projected)
-	}
-	labels := o.Labels
+func newLabelListOutput(labels []api.Label) labelListOutput {
 	if labels == nil {
 		labels = []api.Label{}
 	}
-	return json.Marshal(struct {
-		Labels []api.Label `json:"labels"`
-	}{Labels: labels})
+	return labelListOutput{Labels: labels}
 }
 
 type enterpriseLabelListInput struct {
@@ -88,22 +80,8 @@ func labelEnterpriseOption() surface.CLIOption {
 	}
 }
 
-func buildLabelListOutput(labels []api.Label, fields string) (labelListOutput, error) {
-	out := labelListOutput{Labels: labels}
-	if fields != "" {
-		items := labels
-		if items == nil {
-			items = []api.Label{}
-		}
-		projected, err := surfacecli.ProjectFields(items, fields)
-		if err != nil {
-			return labelListOutput{}, err
-		}
-		out.projected = struct {
-			Labels any `json:"labels"`
-		}{Labels: projected}
-	}
-	return out, nil
+func buildLabelListOutput(labels []api.Label, fields string) (surfacecli.ProjectedOutput[labelListOutput], error) {
+	return surfacecli.WrapProjectedOutput(newLabelListOutput(labels), fields)
 }
 
 func splitLabelNames(raw []string) []string {
@@ -164,7 +142,7 @@ func SurfaceDeclarations() []surface.Declaration {
 
 func labelListDeclaration() surface.Declaration {
 	options := append(surfacecli.OwnerRepoOptions(), surfacecli.FieldsOption())
-	return surfacecli.DefineReadCommand(surfacecli.ReadSpec[labelRepoInput, labelListOutput]{
+	return surfacecli.DefineReadCommand(surfacecli.ReadSpec[labelRepoInput, surfacecli.ProjectedOutput[labelListOutput]]{
 		ID:      "label.list",
 		Summary: "List repository labels",
 		Path:    []string{"label", "list"},
@@ -179,19 +157,19 @@ func labelListDeclaration() surface.Declaration {
 		Validate: func(input labelRepoInput) error {
 			return surfacecli.ValidateFields(input.Fields)
 		},
-		Handler: func(input labelRepoInput, execCtx surface.ExecutionContext) (labelListOutput, error) {
+		Handler: func(input labelRepoInput, execCtx surface.ExecutionContext) (surfacecli.ProjectedOutput[labelListOutput], error) {
 			owner, repo, client, err := cmdruntime.ResolveOwnerRepoClient(execCtx.ContextOrBackground(), input.Owner, input.Repo)
 			if err != nil {
-				return labelListOutput{}, err
+				return surfacecli.ProjectedOutput[labelListOutput]{}, err
 			}
 			labels, err := client.ListLabels(owner, repo)
 			if err != nil {
-				return labelListOutput{}, fmt.Errorf("failed to list labels: %w", err)
+				return surfacecli.ProjectedOutput[labelListOutput]{}, fmt.Errorf("failed to list labels: %w", err)
 			}
 			return buildLabelListOutput(labels, input.Fields)
 		},
-		RenderText: func(output labelListOutput, context surface.CLITextContext) error {
-			return renderLabelList(context.Writer, output.Labels, "No labels found")
+		RenderText: func(output surfacecli.ProjectedOutput[labelListOutput], context surface.CLITextContext) error {
+			return renderLabelList(context.Writer, output.Value.Labels, "No labels found")
 		},
 	})
 }
@@ -369,7 +347,7 @@ func labelDeleteDeclaration() surface.Declaration {
 }
 
 func enterpriseLabelListDeclaration() surface.Declaration {
-	return surfacecli.DefineReadCommand(surfacecli.ReadSpec[enterpriseLabelListInput, labelListOutput]{
+	return surfacecli.DefineReadCommand(surfacecli.ReadSpec[enterpriseLabelListInput, surfacecli.ProjectedOutput[labelListOutput]]{
 		ID:      "label.enterprise.list",
 		Summary: "List enterprise labels",
 		Path:    []string{"label", "enterprise", "list"},
@@ -383,19 +361,19 @@ func enterpriseLabelListDeclaration() surface.Declaration {
 		Validate: func(input enterpriseLabelListInput) error {
 			return surfacecli.ValidateFields(input.Fields)
 		},
-		Handler: func(input enterpriseLabelListInput, execCtx surface.ExecutionContext) (labelListOutput, error) {
+		Handler: func(input enterpriseLabelListInput, execCtx surface.ExecutionContext) (surfacecli.ProjectedOutput[labelListOutput], error) {
 			client, err := cmdruntime.GetClient(execCtx.ContextOrBackground())
 			if err != nil {
-				return labelListOutput{}, err
+				return surfacecli.ProjectedOutput[labelListOutput]{}, err
 			}
 			labels, err := client.ListEnterpriseLabels(input.Enterprise)
 			if err != nil {
-				return labelListOutput{}, fmt.Errorf("failed to list enterprise labels: %w", err)
+				return surfacecli.ProjectedOutput[labelListOutput]{}, fmt.Errorf("failed to list enterprise labels: %w", err)
 			}
 			return buildLabelListOutput(labels, input.Fields)
 		},
-		RenderText: func(output labelListOutput, context surface.CLITextContext) error {
-			return renderLabelList(context.Writer, output.Labels, "No enterprise labels found")
+		RenderText: func(output surfacecli.ProjectedOutput[labelListOutput], context surface.CLITextContext) error {
+			return renderLabelList(context.Writer, output.Value.Labels, "No enterprise labels found")
 		},
 	})
 }

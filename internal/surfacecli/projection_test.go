@@ -110,4 +110,31 @@ func TestOutputControlAndFieldProjection(t *testing.T) {
 	if _, err := ResolvePerPage(MaxPerPage+1, 0, 10); err == nil {
 		t.Fatal("expected error when --per-page exceeds 100")
 	}
+
+	// 验证自定义列表信封（projection:"items" tag）保留外层键顺序、裁剪元素并校验空列表未知字段。
+	type customEnvelope struct {
+		TotalCount int64           `json:"total_count"`
+		List       []sampleSummary `json:"list" projection:"items"`
+	}
+	envWrapped, err := WrapProjectedOutput(customEnvelope{
+		TotalCount: 2,
+		List: []sampleSummary{
+			{ID: largeID, Number: 1, Title: "First", HTMLURL: "https://gitee.com/gitee/demo/1"},
+			{ID: 2, Number: 2, Title: "Second", Assignee: "alice"},
+		},
+	}, "number,assignee")
+	if err != nil {
+		t.Fatalf("WrapProjectedOutput(customEnvelope) error = %v", err)
+	}
+	envRaw, err := json.Marshal(envWrapped)
+	if err != nil {
+		t.Fatalf("json.Marshal(customEnvelope) error = %v", err)
+	}
+	wantEnv := `{"total_count":2,"list":[{"number":1,"assignee":null},{"number":2,"assignee":"alice"}]}`
+	if string(envRaw) != wantEnv {
+		t.Fatalf("customEnvelope JSON = %s, want %s", string(envRaw), wantEnv)
+	}
+	if _, err := WrapProjectedOutput(customEnvelope{List: []sampleSummary{}}, "no_such_field"); err == nil || !strings.Contains(err.Error(), "available fields:") {
+		t.Fatalf("expected unknown fields error on empty customEnvelope, got: %v", err)
+	}
 }

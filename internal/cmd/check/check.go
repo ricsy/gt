@@ -2,7 +2,6 @@
 package check
 
 import (
-	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -62,38 +61,6 @@ type checkCommitsInput struct {
 	Page    int    `json:"page,omitempty"`
 	PerPage int    `json:"per_page,omitempty"`
 	Fields  string `json:"fields,omitempty"`
-}
-
-type checkAnnotationsOutput struct {
-	Items     []response.CheckAnnotation
-	projected any
-}
-
-func (o checkAnnotationsOutput) MarshalJSON() ([]byte, error) {
-	if o.projected != nil {
-		return json.Marshal(o.projected)
-	}
-	items := o.Items
-	if items == nil {
-		items = []response.CheckAnnotation{}
-	}
-	return json.Marshal(items)
-}
-
-type checkRunsOutput struct {
-	Items     []response.CheckRun
-	projected any
-}
-
-func (o checkRunsOutput) MarshalJSON() ([]byte, error) {
-	if o.projected != nil {
-		return json.Marshal(o.projected)
-	}
-	items := o.Items
-	if items == nil {
-		items = []response.CheckRun{}
-	}
-	return json.Marshal(items)
 }
 
 func parseCheckRunID(raw string) (int64, error) {
@@ -272,7 +239,7 @@ func SurfaceDeclarations() []surface.Declaration {
 				return err
 			},
 		}),
-		surfacecli.DefineReadCommand(surfacecli.ReadSpec[checkAnnotationsInput, checkAnnotationsOutput]{
+		surfacecli.DefineReadCommand(surfacecli.ReadSpec[checkAnnotationsInput, surfacecli.ProjectedOutput[[]response.CheckAnnotation]]{
 			ID:      "check.annotations",
 			Summary: "Get check run annotations",
 			Path:    []string{"check", "annotations"},
@@ -296,48 +263,39 @@ func SurfaceDeclarations() []surface.Declaration {
 				}
 				return surfacecli.ValidateFields(input.Fields)
 			},
-			Handler: func(input checkAnnotationsInput, execCtx surface.ExecutionContext) (checkAnnotationsOutput, error) {
+			Handler: func(input checkAnnotationsInput, execCtx surface.ExecutionContext) (surfacecli.ProjectedOutput[[]response.CheckAnnotation], error) {
 				checkRunID, err := parseCheckRunID(input.CheckRunID)
 				if err != nil {
-					return checkAnnotationsOutput{}, err
+					return surfacecli.ProjectedOutput[[]response.CheckAnnotation]{}, err
 				}
 				owner, repo, client, err := cmdruntime.ResolveOwnerRepoClient(execCtx.ContextOrBackground(), input.Owner, input.Repo)
 				if err != nil {
-					return checkAnnotationsOutput{}, err
+					return surfacecli.ProjectedOutput[[]response.CheckAnnotation]{}, err
 				}
 				annotations, err := client.GetCheckRunAnnotations(owner, repo, checkRunID, api.ListCheckRunAnnotationsOptions{
 					Page:    input.Page,
 					PerPage: input.PerPage,
 				})
 				if err != nil {
-					return checkAnnotationsOutput{}, fmt.Errorf("failed to get check run annotations: %w", err)
+					return surfacecli.ProjectedOutput[[]response.CheckAnnotation]{}, fmt.Errorf("failed to get check run annotations: %w", err)
 				}
-				out := checkAnnotationsOutput{Items: annotations}
-				if input.Fields != "" {
-					items := annotations
-					if items == nil {
-						items = []response.CheckAnnotation{}
-					}
-					projected, err := surfacecli.ProjectFields(items, input.Fields)
-					if err != nil {
-						return checkAnnotationsOutput{}, err
-					}
-					out.projected = projected
+				if annotations == nil {
+					annotations = []response.CheckAnnotation{}
 				}
-				return out, nil
+				return surfacecli.WrapProjectedOutput(annotations, input.Fields)
 			},
-			RenderText: func(output checkAnnotationsOutput, context surface.CLITextContext) error {
-				if len(output.Items) == 0 {
+			RenderText: func(output surfacecli.ProjectedOutput[[]response.CheckAnnotation], context surface.CLITextContext) error {
+				if len(output.Value) == 0 {
 					_, err := fmt.Fprintln(context.Writer, "No annotations found")
 					return err
 				}
-				for _, a := range output.Items {
+				for _, a := range output.Value {
 					_, _ = fmt.Fprintf(context.Writer, "[%s] %s:%d-%d %s\n", a.AnnotationLevel, a.Path, a.StartLine, a.EndLine, a.Message)
 				}
 				return nil
 			},
 		}),
-		surfacecli.DefineReadCommand(surfacecli.ReadSpec[checkCommitsInput, checkRunsOutput]{
+		surfacecli.DefineReadCommand(surfacecli.ReadSpec[checkCommitsInput, surfacecli.ProjectedOutput[[]response.CheckRun]]{
 			ID:      "check.commits",
 			Summary: "List check runs for a commit",
 			Path:    []string{"check", "commits"},
@@ -361,38 +319,29 @@ func SurfaceDeclarations() []surface.Declaration {
 				}
 				return surfacecli.ValidateFields(input.Fields)
 			},
-			Handler: func(input checkCommitsInput, execCtx surface.ExecutionContext) (checkRunsOutput, error) {
+			Handler: func(input checkCommitsInput, execCtx surface.ExecutionContext) (surfacecli.ProjectedOutput[[]response.CheckRun], error) {
 				owner, repo, client, err := cmdruntime.ResolveOwnerRepoClient(execCtx.ContextOrBackground(), input.Owner, input.Repo)
 				if err != nil {
-					return checkRunsOutput{}, err
+					return surfacecli.ProjectedOutput[[]response.CheckRun]{}, err
 				}
 				checkRuns, err := client.ListCommitCheckRuns(owner, repo, input.Ref, api.ListCheckRunsOptions{
 					Page:    input.Page,
 					PerPage: input.PerPage,
 				})
 				if err != nil {
-					return checkRunsOutput{}, fmt.Errorf("failed to list commit check runs: %w", err)
+					return surfacecli.ProjectedOutput[[]response.CheckRun]{}, fmt.Errorf("failed to list commit check runs: %w", err)
 				}
-				out := checkRunsOutput{Items: checkRuns}
-				if input.Fields != "" {
-					items := checkRuns
-					if items == nil {
-						items = []response.CheckRun{}
-					}
-					projected, err := surfacecli.ProjectFields(items, input.Fields)
-					if err != nil {
-						return checkRunsOutput{}, err
-					}
-					out.projected = projected
+				if checkRuns == nil {
+					checkRuns = []response.CheckRun{}
 				}
-				return out, nil
+				return surfacecli.WrapProjectedOutput(checkRuns, input.Fields)
 			},
-			RenderText: func(output checkRunsOutput, context surface.CLITextContext) error {
-				if len(output.Items) == 0 {
+			RenderText: func(output surfacecli.ProjectedOutput[[]response.CheckRun], context surface.CLITextContext) error {
+				if len(output.Value) == 0 {
 					_, err := fmt.Fprintln(context.Writer, "No check runs found")
 					return err
 				}
-				for _, cr := range output.Items {
+				for _, cr := range output.Value {
 					_, _ = fmt.Fprintf(context.Writer, "#%d [%s] %s (%s)\n", cr.ID, cr.Status, cr.Name, cr.HeadSHA)
 				}
 				return nil

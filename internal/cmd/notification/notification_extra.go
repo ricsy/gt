@@ -1,7 +1,6 @@
 package notification
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -23,29 +22,8 @@ type messageListInput struct {
 }
 
 type messageListOutput struct {
-	Result    *response.UserMessageList
-	projected any
-}
-
-func (o messageListOutput) MarshalJSON() ([]byte, error) {
-	if o.projected != nil {
-		return json.Marshal(o.projected)
-	}
-	var totalCount int64
-	items := []response.UserMessage{}
-	if o.Result != nil {
-		totalCount = o.Result.TotalCount
-		if o.Result.List != nil {
-			items = o.Result.List
-		}
-	}
-	return json.Marshal(struct {
-		TotalCount int64                  `json:"total_count"`
-		List       []response.UserMessage `json:"list"`
-	}{
-		TotalCount: totalCount,
-		List:       items,
-	})
+	TotalCount int64                  `json:"total_count"`
+	List       []response.UserMessage `json:"list" projection:"items"`
 }
 
 type messageCreateInput struct {
@@ -55,7 +33,7 @@ type messageCreateInput struct {
 
 func messageSurfaceDeclarations() []surface.Declaration {
 	return []surface.Declaration{
-		surfacecli.DefineReadCommand(surfacecli.ReadSpec[messageListInput, messageListOutput]{
+		surfacecli.DefineReadCommand(surfacecli.ReadSpec[messageListInput, surfacecli.ProjectedOutput[messageListOutput]]{
 			ID:      "notification.message.list",
 			Summary: "List messages",
 			Path:    []string{"notification", "message", "list"},
@@ -82,10 +60,10 @@ func messageSurfaceDeclarations() []surface.Declaration {
 				}
 				return surfacecli.ValidateFields(input.Fields)
 			},
-			Handler: func(input messageListInput, execCtx surface.ExecutionContext) (messageListOutput, error) {
+			Handler: func(input messageListInput, execCtx surface.ExecutionContext) (surfacecli.ProjectedOutput[messageListOutput], error) {
 				client, err := cmdruntime.GetClient(execCtx.ContextOrBackground())
 				if err != nil {
-					return messageListOutput{}, err
+					return surfacecli.ProjectedOutput[messageListOutput]{}, err
 				}
 				result, err := client.ListMessages(api.ListMessagesOptions{
 					Unread:  optionalTrue(input.Unread),
@@ -96,34 +74,19 @@ func messageSurfaceDeclarations() []surface.Declaration {
 					PerPage: input.PerPage,
 				})
 				if err != nil {
-					return messageListOutput{}, fmt.Errorf("failed to list messages: %w", err)
+					return surfacecli.ProjectedOutput[messageListOutput]{}, fmt.Errorf("failed to list messages: %w", err)
 				}
-				out := messageListOutput{Result: result}
-				if input.Fields != "" {
-					var totalCount int64
-					items := []response.UserMessage{}
-					if result != nil {
-						totalCount = result.TotalCount
-						if result.List != nil {
-							items = result.List
-						}
-					}
-					projected, err := surfacecli.ProjectFields(items, input.Fields)
-					if err != nil {
-						return messageListOutput{}, err
-					}
-					out.projected = struct {
-						TotalCount int64 `json:"total_count"`
-						List       any   `json:"list"`
-					}{
-						TotalCount: totalCount,
-						List:       projected,
+				out := messageListOutput{List: []response.UserMessage{}}
+				if result != nil {
+					out.TotalCount = result.TotalCount
+					if result.List != nil {
+						out.List = result.List
 					}
 				}
-				return out, nil
+				return surfacecli.WrapProjectedOutput(out, input.Fields)
 			},
-			RenderText: func(output messageListOutput, context surface.CLITextContext) error {
-				result := output.Result
+			RenderText: func(output surfacecli.ProjectedOutput[messageListOutput], context surface.CLITextContext) error {
+				result := output.Value
 				return renderCountedList(context.Writer, "messages", result.TotalCount, result.List, func(m response.UserMessage) string {
 					return fmt.Sprintf("#%d %s%s - %s", m.ID, m.Sender.Name, unreadBadge(m.Unread), m.Content)
 				})

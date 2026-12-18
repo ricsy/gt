@@ -1,7 +1,6 @@
 package label
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -39,21 +38,14 @@ type projectLabelNamesInput struct {
 }
 
 type projectLabelListOutput struct {
-	Labels    []response.ProjectLabel `json:"labels"`
-	projected any
+	Labels []response.ProjectLabel `json:"labels" projection:"items"`
 }
 
-func (o projectLabelListOutput) MarshalJSON() ([]byte, error) {
-	if o.projected != nil {
-		return json.Marshal(o.projected)
-	}
-	labels := o.Labels
+func newProjectLabelListOutput(labels []response.ProjectLabel) projectLabelListOutput {
 	if labels == nil {
 		labels = []response.ProjectLabel{}
 	}
-	return json.Marshal(struct {
-		Labels []response.ProjectLabel `json:"labels"`
-	}{Labels: labels})
+	return projectLabelListOutput{Labels: labels}
 }
 
 func issueLabelSurfaceDeclarations() []surface.Declaration {
@@ -77,7 +69,7 @@ func projectLabelSurfaceDeclarations() []surface.Declaration {
 
 func issueLabelListDeclaration() surface.Declaration {
 	options := append(surfacecli.OwnerRepoOptions(), surfacecli.FieldsOption())
-	return surfacecli.DefineReadCommand(surfacecli.ReadSpec[issueLabelNumberInput, labelListOutput]{
+	return surfacecli.DefineReadCommand(surfacecli.ReadSpec[issueLabelNumberInput, surfacecli.ProjectedOutput[labelListOutput]]{
 		ID:      "label.issue.list",
 		Summary: "List labels for an issue",
 		Path:    []string{"label", "issue", "list"},
@@ -96,19 +88,19 @@ func issueLabelListDeclaration() surface.Declaration {
 		Validate: func(input issueLabelNumberInput) error {
 			return surfacecli.ValidateFields(input.Fields)
 		},
-		Handler: func(input issueLabelNumberInput, execCtx surface.ExecutionContext) (labelListOutput, error) {
+		Handler: func(input issueLabelNumberInput, execCtx surface.ExecutionContext) (surfacecli.ProjectedOutput[labelListOutput], error) {
 			owner, repo, client, err := cmdruntime.ResolveOwnerRepoClient(execCtx.ContextOrBackground(), input.Owner, input.Repo)
 			if err != nil {
-				return labelListOutput{}, err
+				return surfacecli.ProjectedOutput[labelListOutput]{}, err
 			}
 			labels, err := client.ListIssueLabels(owner, repo, input.Number)
 			if err != nil {
-				return labelListOutput{}, fmt.Errorf("failed to list issue labels: %w", err)
+				return surfacecli.ProjectedOutput[labelListOutput]{}, fmt.Errorf("failed to list issue labels: %w", err)
 			}
 			return buildLabelListOutput(labels, input.Fields)
 		},
-		RenderText: func(output labelListOutput, context surface.CLITextContext) error {
-			return renderLabelList(context.Writer, output.Labels, "No labels found")
+		RenderText: func(output surfacecli.ProjectedOutput[labelListOutput], context surface.CLITextContext) error {
+			return renderLabelList(context.Writer, output.Value.Labels, "No labels found")
 		},
 	})
 }
@@ -146,7 +138,7 @@ func issueLabelAddDeclaration() surface.Declaration {
 			if err != nil {
 				return labelListOutput{}, fmt.Errorf("failed to add issue labels: %w", err)
 			}
-			return labelListOutput{Labels: labels}, nil
+			return newLabelListOutput(labels), nil
 		},
 		RenderText: func(output labelListOutput, context surface.CLITextContext) error {
 			_, _ = fmt.Fprintln(context.Writer, "Labels added:")
@@ -191,7 +183,7 @@ func issueLabelReplaceDeclaration() surface.Declaration {
 			if err != nil {
 				return labelListOutput{}, fmt.Errorf("failed to replace issue labels: %w", err)
 			}
-			return labelListOutput{Labels: labels}, nil
+			return newLabelListOutput(labels), nil
 		},
 		RenderText: func(output labelListOutput, context surface.CLITextContext) error {
 			_, _ = fmt.Fprintln(context.Writer, "Labels replaced:")
@@ -285,7 +277,7 @@ func issueLabelRemoveDeclaration() surface.Declaration {
 
 func projectLabelListDeclaration() surface.Declaration {
 	options := append(surfacecli.OwnerRepoOptions(), surfacecli.FieldsOption())
-	return surfacecli.DefineReadCommand(surfacecli.ReadSpec[labelRepoInput, projectLabelListOutput]{
+	return surfacecli.DefineReadCommand(surfacecli.ReadSpec[labelRepoInput, surfacecli.ProjectedOutput[projectLabelListOutput]]{
 		ID:      "label.project.list",
 		Summary: "List project labels",
 		Path:    []string{"label", "project", "list"},
@@ -300,37 +292,23 @@ func projectLabelListDeclaration() surface.Declaration {
 		Validate: func(input labelRepoInput) error {
 			return surfacecli.ValidateFields(input.Fields)
 		},
-		Handler: func(input labelRepoInput, execCtx surface.ExecutionContext) (projectLabelListOutput, error) {
+		Handler: func(input labelRepoInput, execCtx surface.ExecutionContext) (surfacecli.ProjectedOutput[projectLabelListOutput], error) {
 			owner, repo, client, err := cmdruntime.ResolveOwnerRepoClient(execCtx.ContextOrBackground(), input.Owner, input.Repo)
 			if err != nil {
-				return projectLabelListOutput{}, err
+				return surfacecli.ProjectedOutput[projectLabelListOutput]{}, err
 			}
 			labels, err := client.ListProjectLabels(owner, repo)
 			if err != nil {
-				return projectLabelListOutput{}, fmt.Errorf("failed to list project labels: %w", err)
+				return surfacecli.ProjectedOutput[projectLabelListOutput]{}, fmt.Errorf("failed to list project labels: %w", err)
 			}
-			out := projectLabelListOutput{Labels: labels}
-			if input.Fields != "" {
-				items := labels
-				if items == nil {
-					items = []response.ProjectLabel{}
-				}
-				projected, err := surfacecli.ProjectFields(items, input.Fields)
-				if err != nil {
-					return projectLabelListOutput{}, err
-				}
-				out.projected = struct {
-					Labels any `json:"labels"`
-				}{Labels: projected}
-			}
-			return out, nil
+			return surfacecli.WrapProjectedOutput(newProjectLabelListOutput(labels), input.Fields)
 		},
-		RenderText: func(output projectLabelListOutput, context surface.CLITextContext) error {
-			if len(output.Labels) == 0 {
+		RenderText: func(output surfacecli.ProjectedOutput[projectLabelListOutput], context surface.CLITextContext) error {
+			if len(output.Value.Labels) == 0 {
 				_, err := fmt.Fprintln(context.Writer, "No project labels found")
 				return err
 			}
-			for _, l := range output.Labels {
+			for _, l := range output.Value.Labels {
 				if _, err := fmt.Fprintf(context.Writer, "%s (id: %d)\n", l.Name, l.ID); err != nil {
 					return err
 				}
@@ -369,7 +347,7 @@ func projectLabelAddDeclaration() surface.Declaration {
 			if err != nil {
 				return projectLabelListOutput{}, fmt.Errorf("failed to add project labels: %w", err)
 			}
-			return projectLabelListOutput{Labels: labels}, nil
+			return newProjectLabelListOutput(labels), nil
 		},
 		RenderText: func(output projectLabelListOutput, context surface.CLITextContext) error {
 			_, _ = fmt.Fprintln(context.Writer, "Labels added:")
@@ -410,7 +388,7 @@ func projectLabelReplaceDeclaration() surface.Declaration {
 			if err != nil {
 				return projectLabelListOutput{}, fmt.Errorf("failed to replace project labels: %w", err)
 			}
-			return projectLabelListOutput{Labels: labels}, nil
+			return newProjectLabelListOutput(labels), nil
 		},
 		RenderText: func(output projectLabelListOutput, context surface.CLITextContext) error {
 			_, _ = fmt.Fprintln(context.Writer, "Labels replaced:")

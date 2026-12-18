@@ -283,14 +283,14 @@ func (o orderedObject) MarshalJSON() ([]byte, error) {
 // ProjectFields 按 --fields 投影结构化结果：
 // - 使用 json.Decoder.UseNumber 保留 >2^53 的整数精度；
 // - 通过反射识别结构体 JSON 字段白名单，不因 omitempty 省略而误报字段不存在，并保持行间键集合一致以兼容 TOON 表格模式；
-// - 保留分页信封（含 "items"）的顶层键顺序与元信息，仅裁剪 items 元素。
+// - 保留分页或列表信封（含 "items" 或带 projection:"items" tag 的切片字段）的顶层键顺序与元信息，仅裁剪列表元素。
 func ProjectFields(value any, fieldsCSV string) (any, error) {
 	fields, err := ParseFields(fieldsCSV)
 	if err != nil || len(fields) == 0 {
 		return value, err
 	}
 
-	knownFields := extractElementStructJSONFields(value)
+	listKey, knownFields := inspectProjectionTarget(value)
 	if len(knownFields) > 0 {
 		if err := validateRequestedFields(fields, knownFields); err != nil {
 			return nil, err
@@ -308,13 +308,17 @@ func ProjectFields(value any, fieldsCSV string) (any, error) {
 
 	switch typed := decoded.(type) {
 	case map[string]any:
-		if itemsRaw, hasItems := typed["items"]; hasItems {
+		envelopeKey := listKey
+		if envelopeKey == "" {
+			envelopeKey = "items"
+		}
+		if itemsRaw, hasItems := typed[envelopeKey]; hasItems {
 			if itemsSlice, ok := itemsRaw.([]any); ok {
 				projectedItems, projErr := projectSlice(itemsSlice, fields, knownFields)
 				if projErr != nil {
 					return nil, projErr
 				}
-				return rebuildEnvelope(raw, typed, projectedItems), nil
+				return rebuildEnvelope(raw, typed, envelopeKey, projectedItems), nil
 			}
 		}
 		return projectObject(typed, fields, knownFields)
@@ -335,7 +339,7 @@ func decodePreservingNumbers(raw []byte) (any, error) {
 	return decoded, nil
 }
 
-func rebuildEnvelope(raw []byte, envelope map[string]any, projectedItems []any) orderedObject {
+func rebuildEnvelope(raw []byte, envelope map[string]any, listKey string, projectedItems []any) orderedObject {
 	keys := topLevelJSONKeyOrder(raw)
 	if len(keys) == 0 {
 		for k := range envelope {
@@ -345,7 +349,7 @@ func rebuildEnvelope(raw []byte, envelope map[string]any, projectedItems []any) 
 	}
 	fields := make([]orderedField, 0, len(keys))
 	for _, k := range keys {
-		if k == "items" {
+		if k == listKey {
 			fields = append(fields, orderedField{Key: k, Value: projectedItems})
 			continue
 		}
@@ -442,43 +446,57 @@ func validateRequestedFields(requested []string, known map[string]struct{}) erro
 	return fmt.Errorf("unknown --fields (%s); available fields: %s", strings.Join(unknown, ","), strings.Join(available, ", "))
 }
 
-// extractElementStructJSONFields 反射解析单个对象、切片或分页信封内元素结构体的全部公开 JSON 字段名。
-func extractElementStructJSONFields(value any) map[string]struct{} {
+// inspectProjectionTarget 反射解析单个对象、切片或列表信封的列表字段名与元素结构体公开 JSON 字段集合。
+func inspectProjectionTarget(value any) (string, map[string]struct{}) {
 	if value == nil {
-		return nil
+		return "", nil
 	}
 	t := derefType(reflect.TypeOf(value))
 	if t == nil {
-		return nil
+		return "", nil
 	}
 	if t.Kind() == reflect.Slice || t.Kind() == reflect.Array {
 		elem := derefType(t.Elem())
 		if elem != nil && elem.Kind() == reflect.Struct {
-			return structJSONFields(elem)
+			return "", structJSONFields(elem)
 		}
-		return nil
+		return "", nil
 	}
 	if t.Kind() == reflect.Struct {
-		// 若为含 "items" 切片字段的分页信封，则提取 items 元素类型的 JSON 字段。
+		// 优先识别显式标记 projection:"items" 的列表字段，其次兼容名为 "items" 的分页信封字段。
+		var fallbackKey string
+		var fallbackElem reflect.Type
 		for i := 0; i < t.NumField(); i++ {
 			f := t.Field(i)
 			if !f.IsExported() {
 				continue
 			}
 			jsonName := parseJSONFieldName(f)
-			if jsonName == "items" {
-				ft := derefType(f.Type)
-				if ft != nil && (ft.Kind() == reflect.Slice || ft.Kind() == reflect.Array) {
-					elem := derefType(ft.Elem())
-					if elem != nil && elem.Kind() == reflect.Struct {
-						return structJSONFields(elem)
-					}
-				}
+			if jsonName == "" {
+				continue
+			}
+			ft := derefType(f.Type)
+			if ft == nil || (ft.Kind() != reflect.Slice && ft.Kind() != reflect.Array) {
+				continue
+			}
+			elem := derefType(ft.Elem())
+			if elem == nil || elem.Kind() != reflect.Struct {
+				continue
+			}
+			if f.Tag.Get("projection") == "items" {
+				return jsonName, structJSONFields(elem)
+			}
+			if jsonName == "items" && fallbackKey == "" {
+				fallbackKey = jsonName
+				fallbackElem = elem
 			}
 		}
-		return structJSONFields(t)
+		if fallbackKey != "" {
+			return fallbackKey, structJSONFields(fallbackElem)
+		}
+		return "", structJSONFields(t)
 	}
-	return nil
+	return "", nil
 }
 
 func derefType(t reflect.Type) reflect.Type {

@@ -1,7 +1,6 @@
 package repostats
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -45,27 +44,7 @@ type languagesResult struct {
 type contributorsResult struct {
 	Owner        string                 `json:"owner"`
 	Repo         string                 `json:"repo"`
-	Contributors []response.Contributor `json:"contributors"`
-	projected    any
-}
-
-func (r contributorsResult) MarshalJSON() ([]byte, error) {
-	if r.projected != nil {
-		return json.Marshal(r.projected)
-	}
-	contributors := r.Contributors
-	if contributors == nil {
-		contributors = []response.Contributor{}
-	}
-	return json.Marshal(struct {
-		Owner        string                 `json:"owner"`
-		Repo         string                 `json:"repo"`
-		Contributors []response.Contributor `json:"contributors"`
-	}{
-		Owner:        r.Owner,
-		Repo:         r.Repo,
-		Contributors: contributors,
-	})
+	Contributors []response.Contributor `json:"contributors" projection:"items"`
 }
 
 func decodeOwnerRepoInput(values surface.CLIValues) (ownerRepoInput, error) {
@@ -157,7 +136,7 @@ func SurfaceDeclarations() []surface.Declaration {
 				return nil
 			},
 		}),
-		surfacecli.DefineReadCommand(surfacecli.ReadSpec[contributorsInput, contributorsResult]{
+		surfacecli.DefineReadCommand(surfacecli.ReadSpec[contributorsInput, surfacecli.ProjectedOutput[contributorsResult]]{
 			ID:      "repostats.contributors",
 			Summary: "Get repository contributors",
 			Path:    []string{"repostats", "contributors"},
@@ -170,54 +149,33 @@ func SurfaceDeclarations() []surface.Declaration {
 				}, nil
 			},
 			Validate: func(input contributorsInput) error {
-				if input.Fields == "" {
-					return nil
-				}
-				_, err := surfacecli.ParseFields(input.Fields)
-				return err
+				return surfacecli.ValidateFields(input.Fields)
 			},
-			Handler: func(input contributorsInput, execCtx surface.ExecutionContext) (contributorsResult, error) {
+			Handler: func(input contributorsInput, execCtx surface.ExecutionContext) (surfacecli.ProjectedOutput[contributorsResult], error) {
 				owner, repo, client, err := cmdruntime.ResolveOwnerRepoClient(execCtx.ContextOrBackground(), input.Owner, input.Repo)
 				if err != nil {
-					return contributorsResult{}, err
+					return surfacecli.ProjectedOutput[contributorsResult]{}, err
 				}
 				contributors, err := client.GetRepoContributors(owner, repo)
 				if err != nil {
-					return contributorsResult{}, fmt.Errorf("failed to get contributors: %w", err)
+					return surfacecli.ProjectedOutput[contributorsResult]{}, fmt.Errorf("failed to get contributors: %w", err)
 				}
-				res := contributorsResult{
+				if contributors == nil {
+					contributors = []response.Contributor{}
+				}
+				return surfacecli.WrapProjectedOutput(contributorsResult{
 					Owner:        owner,
 					Repo:         repo,
 					Contributors: contributors,
-				}
-				if input.Fields != "" {
-					items := contributors
-					if items == nil {
-						items = []response.Contributor{}
-					}
-					projected, err := surfacecli.ProjectFields(items, input.Fields)
-					if err != nil {
-						return contributorsResult{}, err
-					}
-					res.projected = struct {
-						Owner        string `json:"owner"`
-						Repo         string `json:"repo"`
-						Contributors any    `json:"contributors"`
-					}{
-						Owner:        owner,
-						Repo:         repo,
-						Contributors: projected,
-					}
-				}
-				return res, nil
+				}, input.Fields)
 			},
-			RenderText: func(res contributorsResult, context surface.CLITextContext) error {
-				if len(res.Contributors) == 0 {
+			RenderText: func(res surfacecli.ProjectedOutput[contributorsResult], context surface.CLITextContext) error {
+				if len(res.Value.Contributors) == 0 {
 					_, err := fmt.Fprintln(context.Writer, "No contributors found")
 					return err
 				}
-				_, _ = fmt.Fprintf(context.Writer, "Contributors for %s/%s\n", res.Owner, res.Repo)
-				for _, c := range res.Contributors {
+				_, _ = fmt.Fprintf(context.Writer, "Contributors for %s/%s\n", res.Value.Owner, res.Value.Repo)
+				for _, c := range res.Value.Contributors {
 					_, _ = fmt.Fprintf(context.Writer, "  %s (%s): %d contributions\n", c.Name, c.Email, c.Contributions)
 				}
 				return nil

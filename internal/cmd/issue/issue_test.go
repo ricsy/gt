@@ -710,6 +710,9 @@ func TestIssueWorkflowContracts(t *testing.T) {
 		if err != nil {
 			t.Fatalf("--fields number,assignee --format toon error = %v (%s)", err, cmdtest.RenderCLIError(err))
 		}
+		if !strings.Contains(toonOut, "items[2]{number,assignee}:") {
+			t.Fatalf("expected TOON tabular header items[2]{number,assignee}:, got:\n%s", toonOut)
+		}
 		if !strings.Contains(toonOut, "I501") || !strings.Contains(toonOut, "bob") || !strings.Contains(toonOut, "I502") || !strings.Contains(toonOut, "null") {
 			t.Fatalf("expected aligned TOON table output with omitempty null fill, got:\n%s", toonOut)
 		}

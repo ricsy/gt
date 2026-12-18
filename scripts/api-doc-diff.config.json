@@ -11,7 +11,7 @@
     ]
   },
   "go": {
-    "extractor": "scripts/go-ast-extract.go",
+    "extractor": "./scripts/go-ast-extract",
     "endpointFile": "pkg/api/endpoint.go",
     "endpointGlobs": [
       "pkg/api/endpoint.go",
@@ -30,6 +30,9 @@
     "requestStructSuffixes": [
       "Options",
       "Request"
+    ],
+    "ignoreRequestStructs": [
+      "PullRequest"
     ],
     "parameterTags": [
       "url",

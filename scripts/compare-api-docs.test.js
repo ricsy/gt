@@ -305,3 +305,65 @@ test("repository api-doc-diff.config.json is the single source of truth for offi
   assert.equal(loaded.openapi.live.pageUrl, "https://gitee.com/api/v5/swagger");
   assert.equal(loaded.openapi.live.downloadSelector, "");
 });
+
+test("endpoint-level request struct bindings prevent OpenAPICompatibilityOptions from masking missing fields", () => {
+  const config = createDefaultConfig();
+  const openApi = {
+    paths: {
+      "/v5/repos/{owner}/issues/{number}": {
+        patch: {
+          parameters: [
+            { name: "owner", in: "path" },
+            { name: "number", in: "path" },
+            { name: "title", in: "formData" },
+            { name: "cve_id", in: "formData" },
+          ],
+        },
+      },
+      "/v5/repos/{owner}/{repo}/tarball": {
+        get: {
+          parameters: [
+            { name: "owner", in: "path" },
+            { name: "repo", in: "path" },
+            { name: "expected_path", in: "query" },
+          ],
+        },
+      },
+    },
+  };
+  const go = {
+    endpoints: [
+      { group: "Issues", action: "Update", method: "PATCH", path: "/repos/%s/issues/%s" },
+      { group: "OpenAPICoverage", action: "0", method: "GET", path: "/repos/%s/%s/tarball" },
+    ],
+    requestStructs: {
+      UpdateIssueRequest: {
+        fields: [{ name: "Title", paramName: "title" }],
+      },
+      OpenAPICompatibilityOptions: {
+        fields: [
+          { name: "Param001", paramName: "cve_id" },
+          { name: "Param002", paramName: "expected_path" },
+        ],
+      },
+    },
+    endpointBindings: [
+      {
+        method: "PATCH",
+        path: "/repos/%s/issues/%s",
+        function: "UpdateIssue",
+        file: "pkg/api/issue.go",
+        line: 120,
+        requestStructs: ["UpdateIssueRequest"],
+      },
+    ],
+  };
+
+  const findings = compareApiDocs(openApi, go, config);
+
+  // 已绑定具体结构体的端点必须捕获缺失字段，不被 OpenAPICompatibilityOptions 遮蔽；未绑定的覆盖端点继续使用全局兼容表。
+  assert.equal(findings.missing.length, 1);
+  assert.equal(findings.missing[0].code, "parameter.formData");
+  assert.equal(findings.missing[0].parameter, "cve_id");
+  assert.deepEqual(findings.missing[0].requestStructs, ["UpdateIssueRequest"]);
+});

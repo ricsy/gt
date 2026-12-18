@@ -3,7 +3,7 @@
 package api
 
 // OpenAPICoverage records official OpenAPI endpoints that may not yet have dedicated high-level client helpers.
-// It is used by scripts/go-ast-extract.go for document coverage comparison.
+// It is used by ./scripts/go-ast-extract for document coverage comparison.
 var OpenAPICoverage = []Endpoint{
 	{GET, "/emails"},
 	{GET, "/emojis"},

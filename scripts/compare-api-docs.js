@@ -21,7 +21,7 @@ function createDefaultConfig() {
       ignoredParameters: ["access_token"],
     },
     go: {
-      extractor: "scripts/go-ast-extract.go",
+      extractor: "./scripts/go-ast-extract",
       endpointFile: "pkg/api/endpoint.go",
       endpointGroupType: "EndpointGroup",
       responseGlobs: ["pkg/api/response/*.go"],
@@ -261,7 +261,14 @@ function compareApiDocs(openApi, goMetadata, config = createDefaultConfig()) {
     method: String(endpoint.method || "").toUpperCase(),
     normalizedPath: normalizeGoPath(endpoint.path || "").normalizedPath,
   }));
-  const goParameterNames = collectGoParameterNames(goMetadata.requestStructs || {});
+  const requestStructs = goMetadata.requestStructs || {};
+  const goParameterNames = collectGoParameterNames(requestStructs);
+  const compatibilityOptionsType = config.go?.compatibilityOptionsType || "OpenAPICompatibilityOptions";
+  const boundStructsByOperation = collectBoundStructsByOperation(
+    goMetadata.endpointBindings || [],
+    requestStructs,
+    compatibilityOptionsType,
+  );
 
   const findings = {
     missing: [],
@@ -292,8 +299,27 @@ function compareApiDocs(openApi, goMetadata, config = createDefaultConfig()) {
       });
     }
 
+    const operationKey = `${operation.method} ${operation.normalizedPath}`;
+    const boundStructNames = boundStructsByOperation.get(operationKey);
+    const boundParamNames = boundStructNames
+      ? collectGoParameterNamesForStructs(requestStructs, boundStructNames)
+      : null;
+
     for (const parameter of operation.parameters) {
       if (parameter.in === "path") {
+        continue;
+      }
+      if (boundParamNames) {
+        if (!boundParamNames.has(parameter.name)) {
+          findings.missing.push({
+            code: `parameter.${parameter.in}`,
+            message: `${operation.method} ${operation.originalPath} documents ${parameter.in} parameter '${parameter.name}' missing from bound request struct(s): ${boundStructNames.join(", ")}`,
+            path: operation.normalizedPath,
+            method: operation.method,
+            parameter: parameter.name,
+            requestStructs: boundStructNames,
+          });
+        }
         continue;
       }
       if (!goParameterNames.has(parameter.name)) {
@@ -341,6 +367,50 @@ function collectGoParameterNames(requestStructs) {
   const names = new Set();
   for (const requestStruct of Object.values(requestStructs)) {
     for (const field of requestStruct.fields || []) {
+      if (field.paramName) {
+        names.add(field.paramName);
+      }
+    }
+  }
+  return names;
+}
+
+function collectBoundStructsByOperation(endpointBindings, requestStructs, compatibilityOptionsType) {
+  const byOperation = new Map();
+  for (const binding of endpointBindings) {
+    const method = String(binding.method || "").toUpperCase();
+    const normalizedPath = normalizeGoPath(binding.path || "").normalizedPath;
+    if (!method || !normalizedPath) {
+      continue;
+    }
+    const key = `${method} ${normalizedPath}`;
+    const validStructs = (binding.requestStructs || []).filter(
+      (name) => name && name !== compatibilityOptionsType && Object.prototype.hasOwnProperty.call(requestStructs, name),
+    );
+    if (validStructs.length === 0) {
+      continue;
+    }
+    let set = byOperation.get(key);
+    if (!set) {
+      set = new Set();
+      byOperation.set(key, set);
+    }
+    for (const name of validStructs) {
+      set.add(name);
+    }
+  }
+  const result = new Map();
+  for (const [key, set] of byOperation.entries()) {
+    result.set(key, [...set].sort());
+  }
+  return result;
+}
+
+function collectGoParameterNamesForStructs(requestStructs, structNames) {
+  const names = new Set();
+  for (const name of structNames) {
+    const requestStruct = requestStructs[name];
+    for (const field of requestStruct?.fields || []) {
       if (field.paramName) {
         names.add(field.paramName);
       }

@@ -5,11 +5,14 @@ const path = require("node:path");
 const test = require("node:test");
 
 const {
+  DownloadError,
+  UsageError,
   collectOpenApiOperations,
   compareApiDocs,
   createDefaultConfig,
   formatFindings,
   getLiveOpenApiUrl,
+  getLiveOpenApiUrlFromNetwork,
   loadConfig,
   normalizeGoPath,
   normalizeOpenApiPath,
@@ -147,14 +150,14 @@ test("compares endpoints and parameters deterministically", () => {
   assert.match(formatFindings(findings), /parameter\.query/);
 });
 
-test("default config keeps repository-specific values outside comparison logic", () => {
+test("default config keeps repository-specific live URLs outside comparison logic", () => {
   const config = createDefaultConfig();
 
   assert.equal(config.openapi.localPath, "data/api-1.json");
   assert.equal(config.openapi.basePathPrefix, "/v5");
-  assert.equal(config.openapi.live.pageUrl, "https://help.gitee.com/openapi/v5");
-  assert.equal(config.openapi.live.downloadSelector, ".download-button");
-  assert.equal(config.openapi.live.directUrl, "https://gitee.com/sdk/typescript-sdk-v5/raw/main/openapi-spec.json");
+  assert.equal(config.openapi.live.pageUrl, "");
+  assert.equal(config.openapi.live.downloadSelector, "");
+  assert.equal(config.openapi.live.directUrl, "");
   assert.deepEqual(config.openapi.ignoredParameters, ["access_token"]);
   assert.equal(config.go.endpointFile, "pkg/api/endpoint.go");
   assert.deepEqual(config.go.endpointGlobs, ["pkg/api/endpoint.go", "pkg/api/openapi_coverage.go"]);
@@ -166,31 +169,139 @@ test("default config keeps repository-specific values outside comparison logic",
   assert.equal(config.go.parameterNameCase, "snake_case");
 });
 
-test("loadConfig merges project config over generic defaults", () => {
+test("loadConfig merges project config over generic defaults and rejects malformed openapi.live", () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "api-doc-diff-"));
-  const configPath = path.join(tempDir, "config.json");
-  fs.writeFileSync(
-    configPath,
-    JSON.stringify({
-      openapi: { basePathPrefix: "/api" },
-      go: {
-        endpointFile: "src/endpoints.go",
-        endpointGroupType: "RouteGroup",
-      },
-    }),
-  );
+  try {
+    const configPath = path.join(tempDir, "config.json");
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({
+        openapi: { basePathPrefix: "/api" },
+        go: {
+          endpointFile: "src/endpoints.go",
+          endpointGroupType: "RouteGroup",
+        },
+      }),
+    );
 
-  const config = loadConfig(configPath);
+    const config = loadConfig(configPath);
 
-  assert.equal(config.openapi.localPath, "data/api-1.json");
-  assert.equal(config.openapi.basePathPrefix, "/api");
-  assert.equal(config.go.endpointFile, "src/endpoints.go");
-  assert.equal(config.go.endpointGroupType, "RouteGroup");
-  assert.deepEqual(config.go.requestStructSuffixes, ["Options", "Request"]);
+    assert.equal(config.openapi.localPath, "data/api-1.json");
+    assert.equal(config.openapi.basePathPrefix, "/api");
+    assert.equal(config.go.endpointFile, "src/endpoints.go");
+    assert.equal(config.go.endpointGroupType, "RouteGroup");
+    assert.deepEqual(config.go.requestStructSuffixes, ["Options", "Request"]);
+
+    for (const invalidLive of [null, "https://gitee.com/api/v5/swagger_doc.json", []]) {
+      const badLivePath = path.join(tempDir, "bad-live.json");
+      fs.writeFileSync(badLivePath, JSON.stringify({ openapi: { live: invalidLive } }));
+      assert.throws(
+        () => loadConfig(badLivePath),
+        (error) => error instanceof UsageError && /openapi\.live/.test(error.message),
+      );
+    }
+
+    for (const badField of [
+      { directUrl: null },
+      { directUrl: 123 },
+      { pageUrl: false },
+      { downloadSelector: [] },
+    ]) {
+      const badFieldPath = path.join(tempDir, "bad-live-field.json");
+      fs.writeFileSync(badFieldPath, JSON.stringify({ openapi: { live: badField } }));
+      assert.throws(
+        () => loadConfig(badFieldPath),
+        (error) => error instanceof UsageError && /must be a string/.test(error.message),
+      );
+    }
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
 });
 
-test("live OpenAPI URL prefers configured direct URL over page scraping", () => {
-  const config = createDefaultConfig();
+test("live OpenAPI URL prefers directUrl, falls back to static selector, and fails clearly on invalid or missing config", async () => {
+  const directConfig = {
+    openapi: {
+      live: {
+        directUrl: "  https://gitee.com/api/v5/swagger_doc.json  ",
+        pageUrl: "https://gitee.com/api/v5/swagger",
+        downloadSelector: ".download-button",
+      },
+    },
+  };
+  assert.equal(getLiveOpenApiUrl("<html></html>", directConfig), "https://gitee.com/api/v5/swagger_doc.json");
+  assert.equal(await getLiveOpenApiUrlFromNetwork(directConfig), "https://gitee.com/api/v5/swagger_doc.json");
 
-  assert.equal(getLiveOpenApiUrl("<html></html>", config), config.openapi.live.directUrl);
+  const scrapeConfig = {
+    openapi: {
+      live: {
+        directUrl: "   ",
+        pageUrl: "https://example.com/docs/v5",
+        downloadSelector: ".download-button",
+      },
+    },
+  };
+  assert.equal(
+    getLiveOpenApiUrl('<html><a class="btn download-button" href="/spec.json">Download</a></html>', scrapeConfig),
+    "https://example.com/spec.json",
+  );
+  assert.equal(getLiveOpenApiUrl("<html></html>", createDefaultConfig()), "");
+
+  const originalFetch = global.fetch;
+  try {
+    global.fetch = async () => ({
+      ok: true,
+      status: 200,
+      text: async () => '<html><a class="download-button" href="/v5/spec.json">Spec</a></html>',
+    });
+    assert.equal(await getLiveOpenApiUrlFromNetwork(scrapeConfig), "https://example.com/v5/spec.json");
+
+    global.fetch = async () => ({
+      ok: true,
+      status: 200,
+      text: async () => '<div id="app"></div>',
+    });
+    await assert.rejects(
+      () => getLiveOpenApiUrlFromNetwork(scrapeConfig),
+      (error) => error instanceof DownloadError && /Unable to find \.download-button/.test(error.message),
+    );
+  } finally {
+    global.fetch = originalFetch;
+  }
+
+  for (const unconfigured of [
+    createDefaultConfig(),
+    { openapi: { live: { directUrl: "", pageUrl: "https://gitee.com/api/v5/swagger", downloadSelector: "" } } },
+    { openapi: { live: { directUrl: "", pageUrl: "", downloadSelector: ".download-button" } } },
+  ]) {
+    await assert.rejects(
+      () => getLiveOpenApiUrlFromNetwork(unconfigured),
+      (error) => error instanceof UsageError && /openapi\.live\.directUrl/.test(error.message),
+    );
+  }
+
+  for (const malformed of [
+    null,
+    { openapi: { live: null } },
+    { openapi: { live: { directUrl: 123 } } },
+    { openapi: { live: { directUrl: null, pageUrl: "https://example.com", downloadSelector: ".btn" } } },
+  ]) {
+    assert.throws(() => getLiveOpenApiUrl("<html></html>", malformed), UsageError);
+    await assert.rejects(() => getLiveOpenApiUrlFromNetwork(malformed), UsageError);
+  }
+});
+
+test("repository api-doc-diff.config.json is the single source of truth for official Gitee live swagger endpoints", () => {
+  const configPath = path.join(__dirname, "api-doc-diff.config.json");
+  const raw = JSON.parse(fs.readFileSync(configPath, "utf8"));
+
+  // 直接校验原始 JSON 键，避免被 createDefaultConfig 合并遮蔽删键回归。
+  assert.equal(raw.openapi?.live?.directUrl, "https://gitee.com/api/v5/swagger_doc.json");
+  assert.equal(raw.openapi?.live?.pageUrl, "https://gitee.com/api/v5/swagger");
+  assert.equal(raw.openapi?.live?.downloadSelector, undefined);
+
+  const loaded = loadConfig(configPath);
+  assert.equal(loaded.openapi.live.directUrl, "https://gitee.com/api/v5/swagger_doc.json");
+  assert.equal(loaded.openapi.live.pageUrl, "https://gitee.com/api/v5/swagger");
+  assert.equal(loaded.openapi.live.downloadSelector, "");
 });

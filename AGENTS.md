@@ -23,7 +23,7 @@ MCP 不足以完成任务时，才使用直接文件工具（Read、Edit、Write
 - `mcp__swagger-gitee__search_apis`：按关键字搜索 API
 - `mcp__swagger-gitee__get_api_detail`：获取完整 API 定义（路径、方法、参数、Schema）
 
-`data/api-1.json` 是同一份规范的本地副本（来源于 <https://help.gitee.com/openapi/v5>）
+`data/api-1.json` 是同一份规范的本地副本（来源于 <https://gitee.com/api/v5/swagger_doc.json>，文档页 <https://gitee.com/api/v5/swagger>）
 
 ## 项目概览
 
@@ -58,7 +58,7 @@ pkg/util/            # 共享工具
 ### API Client（`pkg/api/client.go`）
 
 `Client` 结构体封装了对 Gitee API v5 的 HTTP 调用。所有 API 路径都必须通过
-`config.ApiUrl(host)` 生成，不允许硬编码。认证头格式为 `Authorization: token <token>`。
+`config.APIURL(host)` 生成，不允许硬编码。认证头格式为 `Authorization: token <token>`。
 
 每个领域（issue、pr、repo、org、release）都在 `pkg/api/` 下拥有独立文件。
 
@@ -78,7 +78,7 @@ pkg/util/            # 共享工具
 - 所有命令处理函数都使用 `cmdruntime.GetClient(ctx)` + `cmdruntime.ResolveRepoFlag(ctx, flag)`（或 `cmdruntime.ResolveRepoClient(ctx, flag)`），将 `execCtx.ContextOrBackground()` 显式贯穿 `cmdruntime` 与 `pkg/api`，不要直接调用
   `auth.GetToken` + `api.NewClient`
 - 公共选项声明优先复用 `internal/surfacecli` 的 `OwnerRepoOptions()`、`RepoOption()`、`PaginationOptions()`、`HostOption()`
-- URL 构造统一通过 `config.ApiUrl(host)`，不要硬编码 `https://gitee.com`
+- URL 构造统一通过 `config.APIURL(host)`，不要硬编码 `https://gitee.com`
 - Issue / PR 状态过滤统一使用 `api.IssueStateOpen` / `api.PRStateOpen` 等状态常量（不要手写裸字符串 `"open"`）
 
 ## 示例数据规则

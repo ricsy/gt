@@ -12,10 +12,11 @@ function createDefaultConfig() {
     openapi: {
       localPath: "data/api-1.json",
       basePathPrefix: "/v5",
+      // 仓库专用的实时规范地址统一在 scripts/api-doc-diff.config.json 维护，避免默认值遮蔽删键漂移。
       live: {
-        pageUrl: "https://help.gitee.com/openapi/v5",
-        downloadSelector: ".download-button",
-        directUrl: "https://gitee.com/sdk/typescript-sdk-v5/raw/main/openapi-spec.json",
+        pageUrl: "",
+        downloadSelector: "",
+        directUrl: "",
       },
       ignoredParameters: ["access_token"],
     },
@@ -69,11 +70,50 @@ function mergeConfig(base, override) {
   return result;
 }
 
+function readLiveConfig(config) {
+  if (config !== undefined && (config === null || typeof config !== "object" || Array.isArray(config))) {
+    throw new UsageError("Config must be an object.");
+  }
+
+  const openApi = config?.openapi;
+  if (openApi !== undefined && (openApi === null || typeof openApi !== "object" || Array.isArray(openApi))) {
+    throw new UsageError("Config value 'openapi' must be an object.");
+  }
+
+  const live = openApi?.live;
+  if (live === undefined) {
+    return {
+      directUrl: "",
+      pageUrl: "",
+      downloadSelector: "",
+    };
+  }
+  if (live === null || typeof live !== "object" || Array.isArray(live)) {
+    throw new UsageError("Config value 'openapi.live' must be an object.");
+  }
+
+  const readOptionalString = (field) => {
+    const value = live[field];
+    if (value === undefined) {
+      return "";
+    }
+    if (typeof value !== "string") {
+      throw new UsageError(`Config value 'openapi.live.${field}' must be a string.`);
+    }
+    return value.trim();
+  };
+
+  return {
+    directUrl: readOptionalString("directUrl"),
+    pageUrl: readOptionalString("pageUrl"),
+    downloadSelector: readOptionalString("downloadSelector"),
+  };
+}
+
 function validateConfig(config) {
   const requiredStrings = [
     ["openapi.localPath", config.openapi?.localPath],
     ["openapi.basePathPrefix", config.openapi?.basePathPrefix],
-    ["openapi.live.pageUrl", config.openapi?.live?.pageUrl],
     ["go.extractor", config.go?.extractor],
     ["go.endpointGroupType", config.go?.endpointGroupType],
     ["go.directCallMethod", config.go?.directCallMethod],
@@ -83,6 +123,7 @@ function validateConfig(config) {
       throw new UsageError(`Config value '${name}' must be a non-empty string.`);
     }
   }
+  readLiveConfig(config);
   const requiredArrays = [
     ["go.responseGlobs", config.go?.responseGlobs],
     ["go.apiGlobs", config.go?.apiGlobs],
@@ -380,11 +421,17 @@ async function fetchOfficialOpenApiJson(config = createDefaultConfig()) {
 }
 
 async function getLiveOpenApiUrlFromNetwork(config = createDefaultConfig()) {
-  if (config.openapi.live.directUrl) {
-    return config.openapi.live.directUrl;
+  const { directUrl, pageUrl, downloadSelector } = readLiveConfig(config);
+  if (directUrl) {
+    return directUrl;
   }
 
-  const pageUrl = config.openapi.live.pageUrl;
+  if (!pageUrl || !downloadSelector) {
+    throw new UsageError(
+      "Live OpenAPI sync requires either 'openapi.live.directUrl' or both 'openapi.live.pageUrl' and 'openapi.live.downloadSelector'.",
+    );
+  }
+
   let pageResponse;
   try {
     pageResponse = await fetch(pageUrl);
@@ -395,18 +442,22 @@ async function getLiveOpenApiUrlFromNetwork(config = createDefaultConfig()) {
     throw new DownloadError(`Official OpenAPI page returned HTTP ${pageResponse.status}: ${pageUrl}`);
   }
   const html = await pageResponse.text();
-  const downloadUrl = getLiveOpenApiUrl(html, config);
+  const downloadUrl = resolveDownloadButtonUrl(html, pageUrl, downloadSelector);
   if (!downloadUrl) {
-    throw new DownloadError(`Unable to find ${config.openapi.live.downloadSelector} target on ${pageUrl}`);
+    throw new DownloadError(`Unable to find ${downloadSelector} target on ${pageUrl}`);
   }
   return downloadUrl;
 }
 
 function getLiveOpenApiUrl(html, config = createDefaultConfig()) {
-  if (config.openapi.live.directUrl) {
-    return config.openapi.live.directUrl;
+  const { directUrl, pageUrl, downloadSelector } = readLiveConfig(config);
+  if (directUrl) {
+    return directUrl;
   }
-  return resolveDownloadButtonUrl(html, config.openapi.live.pageUrl, config.openapi.live.downloadSelector);
+  if (!pageUrl || !downloadSelector) {
+    return "";
+  }
+  return resolveDownloadButtonUrl(html, pageUrl, downloadSelector);
 }
 
 function resolveDownloadButtonUrl(html, baseUrl, selector = ".download-button") {
@@ -484,7 +535,7 @@ function helpText() {
     "Options:",
     "  --config <path>   Comparison config JSON (default: scripts/api-doc-diff.config.json)",
     "  --openapi <path>  Override the configured local OpenAPI JSON document",
-    "  --live            Fetch the configured official document via direct URL or download selector",
+    "  --live            Fetch the configured official document via openapi.live.directUrl (or static pageUrl + downloadSelector)",
     "  --json            Print findings as JSON",
     "  --root <path>     Repository root (default: current working directory)",
     "  -h, --help        Show this help",
@@ -559,6 +610,7 @@ module.exports = {
   formatFindings,
   formatSummary,
   getLiveOpenApiUrl,
+  getLiveOpenApiUrlFromNetwork,
   loadOpenApiJson,
   loadConfig,
   normalizeGoPath,

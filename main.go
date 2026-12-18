@@ -1,5 +1,5 @@
 // gt is a CLI tool for Gitee
-// API Documentation: https://help.gitee.com/openapi/v5
+// API Documentation: https://gitee.com/api/v5/swagger
 package main
 
 import (

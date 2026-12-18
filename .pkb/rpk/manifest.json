@@ -28,7 +28,7 @@
         ],
         "name": "gitee",
         "displayName": "Gitee",
-        "version": "0.1.0-beta",
+        "version": "0.2.0",
         "description": "Operate Gitee repositories, issues, pull requests, releases, notifications, and related resources through the gt CLI.",
         "author": "ricsy",
         "authorUrl": "https://github.com/ricsy",

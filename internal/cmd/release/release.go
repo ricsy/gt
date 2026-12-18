@@ -60,20 +60,10 @@ func releaseListDeclaration() surface.Declaration {
 			}, nil
 		},
 		Validate: func(input releaseListInput) error {
-			if err := surfacecli.ValidateOutputControl(input.OutputControl); err != nil {
-				return err
-			}
-			return surfacecli.ValidatePagination(input.Page, input.PerPage)
+			return surfacecli.ValidateListPagination(input.OutputControl, input.Page, input.PerPage)
 		},
 		Handler: func(input releaseListInput, execCtx surface.ExecutionContext) (surfacecli.ProjectedOutput[any], error) {
-			page := input.Page
-			if page <= 0 {
-				page = 1
-			}
-			perPage := input.PerPage
-			if perPage <= 0 {
-				perPage = 20
-			}
+			page, perPage := surfacecli.ResolvePageAndPerPage(input.Page, input.PerPage, 20)
 			owner, repoName, client, err := cmdruntime.ResolveRepoClient(execCtx.ContextOrBackground(), input.Repo)
 			if err != nil {
 				return surfacecli.ProjectedOutput[any]{}, err

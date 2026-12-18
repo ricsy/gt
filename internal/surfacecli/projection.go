@@ -43,6 +43,15 @@ func ValidateOutputControl(ctrl OutputControl) error {
 	return nil
 }
 
+// ValidateFields 校验 --fields 列表格式，空字符串视为通过。
+func ValidateFields(raw string) error {
+	if raw == "" {
+		return nil
+	}
+	_, err := ParseFields(raw)
+	return err
+}
+
 // ValidatePagination 校验 --page 与 --per-page 非负且 --per-page 不超过 MaxPerPage（100）。
 func ValidatePagination(page, perPage int) error {
 	if page < 0 {
@@ -55,6 +64,46 @@ func ValidatePagination(page, perPage int) error {
 		return fmt.Errorf("--per-page must not exceed %d", MaxPerPage)
 	}
 	return nil
+}
+
+// ValidateListPagination 校验列表命令的输出控制与分页参数。
+func ValidateListPagination(ctrl OutputControl, page, perPage int) error {
+	if err := ValidateOutputControl(ctrl); err != nil {
+		return err
+	}
+	return ValidatePagination(page, perPage)
+}
+
+// ValidateListPaginationWithLimit 校验包含兼容 --limit 选项的列表命令输出控制与分页参数。
+func ValidateListPaginationWithLimit(ctrl OutputControl, page, perPage, limit, defaultPerPage int) error {
+	if err := ValidateListPagination(ctrl, page, perPage); err != nil {
+		return err
+	}
+	_, err := ResolvePerPage(perPage, limit, defaultPerPage)
+	return err
+}
+
+// ResolvePageAndPerPage 将非正页码收敛为 1，并将非正单页条数收敛为 defaultPerPage。
+func ResolvePageAndPerPage(page, perPage, defaultPerPage int) (int, int) {
+	if page <= 0 {
+		page = 1
+	}
+	if perPage <= 0 {
+		perPage = defaultPerPage
+	}
+	return page, perPage
+}
+
+// ResolvePageAndPerPageWithLimit 合并 --per-page 与兼容 --limit，并将非正页码收敛为 1。
+func ResolvePageAndPerPageWithLimit(page, perPage, limit, defaultPerPage int) (int, int, error) {
+	resolvedPerPage, err := ResolvePerPage(perPage, limit, defaultPerPage)
+	if err != nil {
+		return 0, 0, err
+	}
+	if page <= 0 {
+		page = 1
+	}
+	return page, resolvedPerPage, nil
 }
 
 // ParseFields 解析逗号分隔的字段名并去重，拒绝空段。

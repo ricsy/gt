@@ -143,7 +143,7 @@ func resolveValidatedRepoTarget(raw string) (string, string, error) {
 	if trimmed == "" {
 		return "", "", fmt.Errorf("invalid repo format: owner/repo expected")
 	}
-	if strings.HasPrefix(trimmed, "-") || strings.Contains(trimmed, "://") || strings.Count(trimmed, "/") > 1 {
+	if strings.HasPrefix(trimmed, "-") || strings.Contains(trimmed, config.URLSchemeSeparator) || strings.Count(trimmed, "/") > 1 {
 		return "", "", fmt.Errorf("invalid repo format %q: owner/repo expected", raw)
 	}
 	for _, r := range trimmed {

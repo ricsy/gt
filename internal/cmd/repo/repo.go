@@ -142,23 +142,12 @@ func repoListDeclaration() surface.Declaration {
 			}, nil
 		},
 		Validate: func(input repoListInput) error {
-			if err := surfacecli.ValidateOutputControl(input.OutputControl); err != nil {
-				return err
-			}
-			if err := surfacecli.ValidatePagination(input.Page, input.PerPage); err != nil {
-				return err
-			}
-			_, err := surfacecli.ResolvePerPage(input.PerPage, input.Limit, 30)
-			return err
+			return surfacecli.ValidateListPaginationWithLimit(input.OutputControl, input.Page, input.PerPage, input.Limit, 30)
 		},
 		Handler: func(input repoListInput, execCtx surface.ExecutionContext) (surfacecli.ProjectedOutput[any], error) {
-			perPage, err := surfacecli.ResolvePerPage(input.PerPage, input.Limit, 30)
+			page, perPage, err := surfacecli.ResolvePageAndPerPageWithLimit(input.Page, input.PerPage, input.Limit, 30)
 			if err != nil {
 				return surfacecli.ProjectedOutput[any]{}, err
-			}
-			page := input.Page
-			if page <= 0 {
-				page = 1
 			}
 			client, err := cmdruntime.GetClient(execCtx.ContextOrBackground())
 			if err != nil {

@@ -240,7 +240,7 @@ func ValidateRawPath(rawPath string) error {
 	if rawPath == "" || !strings.HasPrefix(rawPath, "/") {
 		return fmt.Errorf("invalid raw API path %q: must start with '/'", rawPath)
 	}
-	if strings.Contains(rawPath, "://") {
+	if strings.Contains(rawPath, config.URLSchemeSeparator) {
 		return fmt.Errorf("invalid raw API path %q: must not contain URL scheme", rawPath)
 	}
 	for _, r := range rawPath {

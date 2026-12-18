@@ -94,7 +94,7 @@ func issueLabelListDeclaration() surface.Declaration {
 			}, nil
 		},
 		Validate: func(input issueLabelNumberInput) error {
-			return validateLabelFields(input.Fields)
+			return surfacecli.ValidateFields(input.Fields)
 		},
 		Handler: func(input issueLabelNumberInput, execCtx surface.ExecutionContext) (labelListOutput, error) {
 			owner, repo, client, err := cmdruntime.ResolveOwnerRepoClient(execCtx.ContextOrBackground(), input.Owner, input.Repo)
@@ -298,7 +298,7 @@ func projectLabelListDeclaration() surface.Declaration {
 			}, nil
 		},
 		Validate: func(input labelRepoInput) error {
-			return validateLabelFields(input.Fields)
+			return surfacecli.ValidateFields(input.Fields)
 		},
 		Handler: func(input labelRepoInput, execCtx surface.ExecutionContext) (projectLabelListOutput, error) {
 			owner, repo, client, err := cmdruntime.ResolveOwnerRepoClient(execCtx.ContextOrBackground(), input.Owner, input.Repo)

@@ -212,7 +212,7 @@ func matchCredentialTargetHost(target, expectedHost string) bool {
 	if expectedHost == "" {
 		return false
 	}
-	expectedURL, err := url.Parse("https://" + expectedHost)
+	expectedURL, err := url.Parse(config.HTTPSURLPrefix + expectedHost)
 	if err != nil || expectedURL.Hostname() == "" {
 		return false
 	}
@@ -225,7 +225,7 @@ func matchCredentialTargetHost(target, expectedHost string) bool {
 	}
 	if idx := strings.Index(candidate, ":target="); idx >= 0 {
 		prefix := candidate[:idx]
-		if !strings.Contains(prefix, "://") {
+		if !strings.Contains(prefix, config.URLSchemeSeparator) {
 			candidate = candidate[idx+len(":target="):]
 		}
 	}
@@ -234,13 +234,13 @@ func matchCredentialTargetHost(target, expectedHost string) bool {
 	}
 
 	var parsed *url.URL
-	if strings.Contains(candidate, "://") {
+	if strings.Contains(candidate, config.URLSchemeSeparator) {
 		parsed, err = url.Parse(candidate)
 		if err != nil {
 			return false
 		}
 	} else {
-		parsed, err = url.Parse("https://" + candidate)
+		parsed, err = url.Parse(config.HTTPSURLPrefix + candidate)
 		if err != nil {
 			return false
 		}

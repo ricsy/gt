@@ -71,14 +71,6 @@ func (o notificationListOutput) MarshalJSON() ([]byte, error) {
 	})
 }
 
-func validateNotificationFields(fields string) error {
-	if fields == "" {
-		return nil
-	}
-	_, err := surfacecli.ParseFields(fields)
-	return err
-}
-
 func buildNotificationListOutput(result *response.UserNotificationList, fields string) (notificationListOutput, error) {
 	out := notificationListOutput{Result: result}
 	if fields != "" {
@@ -267,7 +259,7 @@ func SurfaceDeclarations() []surface.Declaration {
 				if err := surfacecli.ValidatePagination(input.Page, input.PerPage); err != nil {
 					return err
 				}
-				return validateNotificationFields(input.Fields)
+				return surfacecli.ValidateFields(input.Fields)
 			},
 			Handler: func(input repoListInput, execCtx surface.ExecutionContext) (notificationListOutput, error) {
 				owner, repo, client, err := cmdruntime.ResolveOwnerRepoClient(execCtx.ContextOrBackground(), input.Owner, input.Repo)
@@ -354,7 +346,7 @@ func SurfaceDeclarations() []surface.Declaration {
 				if err := surfacecli.ValidatePagination(input.Page, input.PerPage); err != nil {
 					return err
 				}
-				return validateNotificationFields(input.Fields)
+				return surfacecli.ValidateFields(input.Fields)
 			},
 			Handler: func(input threadListInput, execCtx surface.ExecutionContext) (notificationListOutput, error) {
 				client, err := cmdruntime.GetClient(execCtx.ContextOrBackground())

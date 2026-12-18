@@ -15,7 +15,11 @@ type HostAuth struct {
 	User  string `yaml:"user" json:"user,omitempty"`
 }
 
-const DefaultHost = "gitee.com"
+const (
+	DefaultHost        = "gitee.com"
+	URLSchemeSeparator = "://"
+	HTTPSURLPrefix     = "https://"
+)
 
 // ValidateHost 校验主机名是否为合法的纯 hostname（或 IP）加可选 :port，拒绝 scheme、用户信息、路径、查询、片段、空白及控制字符。
 func ValidateHost(host string) error {
@@ -27,7 +31,7 @@ func ValidateHost(host string) error {
 			return fmt.Errorf("invalid host %q: contains whitespace or control character", host)
 		}
 	}
-	if strings.Contains(host, "://") || strings.ContainsAny(host, "@/?#\\") {
+	if strings.Contains(host, URLSchemeSeparator) || strings.ContainsAny(host, "@/?#\\") {
 		return fmt.Errorf("invalid host %q: must be hostname with optional :port", host)
 	}
 
@@ -78,7 +82,7 @@ func ValidateHost(host string) error {
 		}
 	}
 
-	parsed, err := url.Parse("https://" + host)
+	parsed, err := url.Parse(HTTPSURLPrefix + host)
 	if err != nil || parsed.Host != host || parsed.User != nil || parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
 		return fmt.Errorf("invalid host %q: malformed host", host)
 	}
@@ -96,7 +100,7 @@ func APIURL(host string) string {
 
 // WebURL returns the browser-facing base URL for a given host.
 func WebURL(host string) string {
-	return "https://" + host
+	return HTTPSURLPrefix + host
 }
 
 // RepoGitHTTPSURL returns the HTTPS clone URL for a repository.

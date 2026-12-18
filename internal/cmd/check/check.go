@@ -96,14 +96,6 @@ func (o checkRunsOutput) MarshalJSON() ([]byte, error) {
 	return json.Marshal(items)
 }
 
-func validateCheckFields(fields string) error {
-	if fields == "" {
-		return nil
-	}
-	_, err := surfacecli.ParseFields(fields)
-	return err
-}
-
 func parseCheckRunID(raw string) (int64, error) {
 	checkRunID, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil {
@@ -302,7 +294,7 @@ func SurfaceDeclarations() []surface.Declaration {
 				if err := surfacecli.ValidatePagination(input.Page, input.PerPage); err != nil {
 					return err
 				}
-				return validateCheckFields(input.Fields)
+				return surfacecli.ValidateFields(input.Fields)
 			},
 			Handler: func(input checkAnnotationsInput, execCtx surface.ExecutionContext) (checkAnnotationsOutput, error) {
 				checkRunID, err := parseCheckRunID(input.CheckRunID)
@@ -367,7 +359,7 @@ func SurfaceDeclarations() []surface.Declaration {
 				if err := surfacecli.ValidatePagination(input.Page, input.PerPage); err != nil {
 					return err
 				}
-				return validateCheckFields(input.Fields)
+				return surfacecli.ValidateFields(input.Fields)
 			},
 			Handler: func(input checkCommitsInput, execCtx surface.ExecutionContext) (checkRunsOutput, error) {
 				owner, repo, client, err := cmdruntime.ResolveOwnerRepoClient(execCtx.ContextOrBackground(), input.Owner, input.Repo)

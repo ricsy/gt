@@ -80,7 +80,7 @@ func messageSurfaceDeclarations() []surface.Declaration {
 				if err := surfacecli.ValidatePagination(input.Page, input.PerPage); err != nil {
 					return err
 				}
-				return validateNotificationFields(input.Fields)
+				return surfacecli.ValidateFields(input.Fields)
 			},
 			Handler: func(input messageListInput, execCtx surface.ExecutionContext) (messageListOutput, error) {
 				client, err := cmdruntime.GetClient(execCtx.ContextOrBackground())

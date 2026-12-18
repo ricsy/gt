@@ -88,14 +88,6 @@ func labelEnterpriseOption() surface.CLIOption {
 	}
 }
 
-func validateLabelFields(fields string) error {
-	if fields == "" {
-		return nil
-	}
-	_, err := surfacecli.ParseFields(fields)
-	return err
-}
-
 func buildLabelListOutput(labels []api.Label, fields string) (labelListOutput, error) {
 	out := labelListOutput{Labels: labels}
 	if fields != "" {
@@ -185,7 +177,7 @@ func labelListDeclaration() surface.Declaration {
 			}, nil
 		},
 		Validate: func(input labelRepoInput) error {
-			return validateLabelFields(input.Fields)
+			return surfacecli.ValidateFields(input.Fields)
 		},
 		Handler: func(input labelRepoInput, execCtx surface.ExecutionContext) (labelListOutput, error) {
 			owner, repo, client, err := cmdruntime.ResolveOwnerRepoClient(execCtx.ContextOrBackground(), input.Owner, input.Repo)
@@ -389,7 +381,7 @@ func enterpriseLabelListDeclaration() surface.Declaration {
 			}, nil
 		},
 		Validate: func(input enterpriseLabelListInput) error {
-			return validateLabelFields(input.Fields)
+			return surfacecli.ValidateFields(input.Fields)
 		},
 		Handler: func(input enterpriseLabelListInput, execCtx surface.ExecutionContext) (labelListOutput, error) {
 			client, err := cmdruntime.GetClient(execCtx.ContextOrBackground())

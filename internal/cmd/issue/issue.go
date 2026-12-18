@@ -123,23 +123,12 @@ func issueListDeclaration() surface.Declaration {
 			}, nil
 		},
 		Validate: func(input issueListInput) error {
-			if err := surfacecli.ValidateOutputControl(input.OutputControl); err != nil {
-				return err
-			}
-			if err := surfacecli.ValidatePagination(input.Page, input.PerPage); err != nil {
-				return err
-			}
-			_, err := surfacecli.ResolvePerPage(input.PerPage, input.Limit, 10)
-			return err
+			return surfacecli.ValidateListPaginationWithLimit(input.OutputControl, input.Page, input.PerPage, input.Limit, 10)
 		},
 		Handler: func(input issueListInput, execCtx surface.ExecutionContext) (surfacecli.ProjectedOutput[any], error) {
-			perPage, err := surfacecli.ResolvePerPage(input.PerPage, input.Limit, 10)
+			page, perPage, err := surfacecli.ResolvePageAndPerPageWithLimit(input.Page, input.PerPage, input.Limit, 10)
 			if err != nil {
 				return surfacecli.ProjectedOutput[any]{}, err
-			}
-			page := input.Page
-			if page <= 0 {
-				page = 1
 			}
 			owner, repoName, client, err := cmdruntime.ResolveOwnerRepoClient(execCtx.ContextOrBackground(), input.Owner, input.Repo)
 			if err != nil {

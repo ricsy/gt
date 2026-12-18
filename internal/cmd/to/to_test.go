@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -159,4 +160,94 @@ func TestToCommandSupportsRepoFlagShorthand(t *testing.T) {
 	if flag == nil || flag.Shorthand != "r" {
 		t.Fatalf("expected to --repo (-r) flag, got %v", flag)
 	}
+}
+
+func TestToCommandHTTPVerificationContract(t *testing.T) {
+	t.Run("to verifies repository via HTTP and supports --dry-run without browser launch [tc-003-14]", func(t *testing.T) {
+		cmdtest.IsolateConfigDir(t)
+		t.Setenv("GT_REPO_SCOPE_MODE", "")
+		t.Setenv("GT_REPO_SCOPE_NAMESPACE", "")
+
+		originalOpen := openBrowserURL
+		t.Cleanup(func() { openBrowserURL = originalOpen })
+
+		var opened string
+		openBrowserURL = func(targetURL string) error {
+			opened = targetURL
+			return nil
+		}
+
+		var requestedPath string
+		cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+			requestedPath = req.URL.Path
+			return cmdtest.JSONResponse(http.StatusOK, `{"full_name":"gitee/demo-repo"}`), nil
+		})
+
+		_, rootDry := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations())
+		outDry, _, err := cmdtest.ExecuteCommand(rootDry, "to", "gitee/demo-repo", "--dry-run")
+		if err != nil {
+			t.Fatalf("to --dry-run error = %v", err)
+		}
+		if !strings.Contains(outDry, "Open gitee/demo-repo in the browser") || requestedPath != "" || opened != "" {
+			t.Fatalf("unexpected dry-run behavior: out=%q req=%q opened=%q", outDry, requestedPath, opened)
+		}
+
+		_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations())
+		out, _, err := cmdtest.ExecuteCommand(root, "to", "gitee/demo-repo")
+		if err != nil {
+			t.Fatalf("to gitee/demo-repo error = %v", err)
+		}
+		if requestedPath != "/api/v5/repos/gitee/demo-repo" {
+			t.Fatalf("requestedPath = %q, want /api/v5/repos/gitee/demo-repo", requestedPath)
+		}
+		if opened != "https://gitee.com/gitee/demo-repo" || !strings.Contains(out, "Opened: https://gitee.com/gitee/demo-repo") {
+			t.Fatalf("unexpected open result: opened=%q out=%q", opened, out)
+		}
+	})
+
+	t.Run("to rejects 404 repo 404 namespace and out-of-scope target without opening browser [tc-003-15]", func(t *testing.T) {
+		cmdtest.IsolateConfigDir(t)
+		t.Setenv("GT_REPO_SCOPE_MODE", "")
+		t.Setenv("GT_REPO_SCOPE_NAMESPACE", "")
+
+		originalOpen := openBrowserURL
+		t.Cleanup(func() { openBrowserURL = originalOpen })
+
+		browserOpened := false
+		openBrowserURL = func(string) error {
+			browserOpened = true
+			return nil
+		}
+
+		var paths []string
+		cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+			paths = append(paths, req.URL.Path)
+			return cmdtest.JSONResponse(http.StatusNotFound, `{"message":"404 Not Found"}`), nil
+		})
+
+		_, rootRepo := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations())
+		if _, _, err := cmdtest.ExecuteCommand(rootRepo, "to", "gitee/missing"); err == nil || !strings.Contains(cmdtest.RenderCLIError(err), "repository not found: gitee/missing") {
+			t.Fatalf("to missing repo error = %v, want repository not found", err)
+		}
+
+		paths = nil
+		_, rootNS := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations())
+		if _, _, err := cmdtest.ExecuteCommand(rootNS, "to", "missing-ns"); err == nil || !strings.Contains(cmdtest.RenderCLIError(err), "namespace not found: missing-ns") {
+			t.Fatalf("to missing namespace error = %v, want namespace not found", err)
+		}
+		if len(paths) != 2 || paths[0] != "/api/v5/users/missing-ns" || paths[1] != "/api/v5/orgs/missing-ns" {
+			t.Fatalf("expected user then org lookup for missing-ns, got %v", paths)
+		}
+
+		t.Setenv("GT_REPO_SCOPE_MODE", cmdruntime.RepoScopeModeOrg)
+		t.Setenv("GT_REPO_SCOPE_NAMESPACE", "gitee")
+		_, rootScope := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations())
+		if _, _, err := cmdtest.ExecuteCommand(rootScope, "to", "alice/other-repo"); err == nil || !strings.Contains(cmdtest.RenderCLIError(err), "outside the active scope") {
+			t.Fatalf("to out-of-scope error = %v, want outside active scope", err)
+		}
+
+		if browserOpened {
+			t.Fatal("browser must not be opened on validation or scope errors")
+		}
+	})
 }

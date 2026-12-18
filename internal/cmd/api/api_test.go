@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -11,6 +12,8 @@ import (
 	surface "github.com/ricsy/command-surface-go"
 	"github.com/ricsy/gt/internal/cmdruntime"
 	"github.com/ricsy/gt/internal/cmdtest"
+	"github.com/ricsy/gt/pkg/auth"
+	"github.com/ricsy/gt/pkg/config"
 )
 
 type cancelOnRoundTrip struct {
@@ -99,4 +102,76 @@ func TestAPIExecutePropagatesContextCancellation(t *testing.T) {
 	if !errors.Is(err, context.Canceled) && !strings.Contains(cmdtest.RenderCLIError(err), context.Canceled.Error()) {
 		t.Fatalf("api ExecuteContext() error = %q, want context canceled", cmdtest.RenderCLIError(err))
 	}
+}
+
+func TestAPIExecutionContract(t *testing.T) {
+	t.Run("api sends GET and POST with auth header body formatting and --raw [tc-003-16]", func(t *testing.T) {
+		cmdtest.IsolateConfigDir(t)
+
+		var gotMethod, gotPath, gotAuth, gotContentType, gotReqBody string
+		cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+			gotMethod = req.Method
+			gotPath = req.URL.Path
+			gotAuth = req.Header.Get("Authorization")
+			gotContentType = req.Header.Get("Content-Type")
+			if req.Body != nil {
+				raw, _ := io.ReadAll(req.Body)
+				gotReqBody = string(raw)
+			}
+			return cmdtest.JSONResponse(http.StatusOK, `{"login":"alice","id":1}`), nil
+		})
+
+		_, rootGet := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations())
+		outPretty, _, err := cmdtest.ExecuteCommand(rootGet, "api", "get", "/user")
+		if err != nil {
+			t.Fatalf("api get /user error = %v", err)
+		}
+		if gotMethod != http.MethodGet || gotPath != "/api/v5/user" || gotAuth != "token test-token" {
+			t.Fatalf("unexpected GET request: method=%s path=%s auth=%q", gotMethod, gotPath, gotAuth)
+		}
+		if !strings.Contains(outPretty, "\n  \"login\": \"alice\"") {
+			t.Fatalf("expected pretty-printed JSON output, got: %s", outPretty)
+		}
+
+		_, rootRaw := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations())
+		outRaw, _, err := cmdtest.ExecuteCommand(rootRaw, "api", "GET", "/user", "--raw")
+		if err != nil {
+			t.Fatalf("api GET /user --raw error = %v", err)
+		}
+		if strings.TrimSpace(outRaw) != `{"login":"alice","id":1}` {
+			t.Fatalf("raw output = %q, want compact JSON", outRaw)
+		}
+
+		_, rootPost := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations())
+		if _, _, err := cmdtest.ExecuteCommand(rootPost, "api", "post", "/repos/gitee/demo/issues", "--body", `{"title":"Bug"}`); err != nil {
+			t.Fatalf("api POST error = %v", err)
+		}
+		if gotMethod != http.MethodPost || gotPath != "/api/v5/repos/gitee/demo/issues" || gotContentType != "application/json" || gotReqBody != `{"title":"Bug"}` {
+			t.Fatalf("unexpected POST request: method=%s path=%s ct=%q body=%q", gotMethod, gotPath, gotContentType, gotReqBody)
+		}
+	})
+
+	t.Run("api surfaces 4xx status and body and fails when unauthenticated [tc-003-17]", func(t *testing.T) {
+		cmdtest.IsolateConfigDir(t)
+
+		cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+			return cmdtest.JSONResponse(http.StatusNotFound, `{"message":"Not Found"}`), nil
+		})
+		_, root404 := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations())
+		err := func() error {
+			_, _, e := cmdtest.ExecuteCommand(root404, "api", "GET", "/repos/gitee/missing")
+			return e
+		}()
+		rendered := cmdtest.RenderCLIError(err)
+		if err == nil || !strings.Contains(rendered, "unexpected status code: 404") || !strings.Contains(rendered, "Not Found") {
+			t.Fatalf("api 404 error = %q, want status 404 and body", rendered)
+		}
+
+		t.Setenv("GITEE_TOKEN", "")
+		_ = auth.Logout(config.DefaultHost)
+		_, rootNoAuth := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations())
+		if _, _, err := cmdtest.ExecuteCommand(rootNoAuth, "api", "GET", "/user"); err == nil || !strings.Contains(cmdtest.RenderCLIError(err), "authentication required") {
+			t.Fatalf("api unauthenticated error = %v, want authentication required", err)
+		}
+	})
 }

@@ -329,3 +329,171 @@ func TestDoctorCmdPropagatesCancellationWithoutMisleadingHint(t *testing.T) {
 		t.Fatalf("auth doctor should not emit credential setup hint on cancellation: %q", rendered)
 	}
 }
+
+func TestAuthCommandContract(t *testing.T) {
+	t.Run("auth token masks by default and reveals with --show [tc-001-5]", func(t *testing.T) {
+		t.Setenv("GITEE_TOKEN", "")
+		setupAuthTestConfigDir(t)
+		if err := pkgauth.Login("gitee.com", "secret123456", "alice"); err != nil {
+			t.Fatalf("Login() error = %v", err)
+		}
+		t.Cleanup(func() { _ = pkgauth.Logout("gitee.com") })
+
+		buf, run := buildAuthTestRoot(t)
+		if err := run("auth", "token"); err != nil {
+			t.Fatalf("auth token error = %v", err)
+		}
+		masked := strings.TrimSpace(buf.String())
+		if masked != "se********56" || strings.Contains(masked, "secret123456") {
+			t.Fatalf("auth token masked = %q, want se********56", masked)
+		}
+
+		bufJSON, runJSON := buildAuthTestRoot(t)
+		if err := runJSON("auth", "token", "--json"); err != nil {
+			t.Fatalf("auth token --json error = %v", err)
+		}
+		if !strings.Contains(bufJSON.String(), `"token":"se********56"`) || strings.Contains(bufJSON.String(), "secret123456") {
+			t.Fatalf("auth token --json leaked or mismatched: %s", bufJSON.String())
+		}
+
+		bufShow, runShow := buildAuthTestRoot(t)
+		if err := runShow("auth", "token", "--show"); err != nil {
+			t.Fatalf("auth token --show error = %v", err)
+		}
+		if strings.TrimSpace(bufShow.String()) != "secret123456" {
+			t.Fatalf("auth token --show = %q, want secret123456", bufShow.String())
+		}
+
+		if got := cmdruntime.MaskToken(""); got != "" {
+			t.Fatalf("MaskToken(\"\") = %q, want empty", got)
+		}
+		if got := cmdruntime.MaskToken("abcd"); got != "****" {
+			t.Fatalf("MaskToken(\"abcd\") = %q, want ****", got)
+		}
+	})
+
+	t.Run("auth status reports logged-in and logged-out states in text and json [tc-001-6]", func(t *testing.T) {
+		t.Setenv("GITEE_TOKEN", "")
+		setupAuthTestConfigDir(t)
+		_ = pkgauth.Logout("gitee.com")
+
+		outOff, runOff := buildAuthTestRoot(t)
+		if err := runOff("auth", "status"); err != nil {
+			t.Fatalf("auth status (logged out) error = %v", err)
+		}
+		if !strings.Contains(outOff.String(), "Not logged in to gitee.com") {
+			t.Fatalf("unexpected logged-out text: %s", outOff.String())
+		}
+
+		outOffJSON, runOffJSON := buildAuthTestRoot(t)
+		if err := runOffJSON("auth", "status", "--json"); err != nil {
+			t.Fatalf("auth status --json (logged out) error = %v", err)
+		}
+		if !strings.Contains(outOffJSON.String(), `"logged_in":false`) {
+			t.Fatalf("unexpected logged-out JSON: %s", outOffJSON.String())
+		}
+
+		if err := pkgauth.Login("gitee.com", "tok-status-99", "alice"); err != nil {
+			t.Fatalf("Login() error = %v", err)
+		}
+		t.Cleanup(func() { _ = pkgauth.Logout("gitee.com") })
+
+		outOn, runOn := buildAuthTestRoot(t)
+		if err := runOn("auth", "status"); err != nil {
+			t.Fatalf("auth status (logged in) error = %v", err)
+		}
+		if !strings.Contains(outOn.String(), "Logged in to gitee.com as alice") {
+			t.Fatalf("unexpected logged-in text: %s", outOn.String())
+		}
+
+		outOnJSON, runOnJSON := buildAuthTestRoot(t)
+		if err := runOnJSON("auth", "status", "--json"); err != nil {
+			t.Fatalf("auth status --json (logged in) error = %v", err)
+		}
+		if !strings.Contains(outOnJSON.String(), `"logged_in":true`) || !strings.Contains(outOnJSON.String(), `"user":"alice"`) {
+			t.Fatalf("unexpected logged-in JSON: %s", outOnJSON.String())
+		}
+	})
+
+	t.Run("auth logout and empty token rejection behave safely without host leakage [tc-001-7]", func(t *testing.T) {
+		t.Setenv("GITEE_TOKEN", "")
+		setupAuthTestConfigDir(t)
+		_ = pkgauth.Logout("gitee.com")
+
+		_, runMissing := buildAuthTestRoot(t)
+		if err := runMissing("auth", "logout"); err == nil || !strings.Contains(cmdtest.RenderCLIError(err), "not logged in to gitee.com") {
+			t.Fatalf("auth logout when not logged in = %v, want not logged in error", err)
+		}
+
+		if err := pkgauth.Login("gitee.com", "tok-logout-123", "alice"); err != nil {
+			t.Fatalf("Login() error = %v", err)
+		}
+		bufOut, runOut := buildAuthTestRoot(t)
+		if err := runOut("auth", "logout"); err != nil {
+			t.Fatalf("auth logout error = %v", err)
+		}
+		if !strings.Contains(bufOut.String(), "Logged out from gitee.com") {
+			t.Fatalf("unexpected auth logout output: %s", bufOut.String())
+		}
+		if pkgauth.IsLoggedIn("gitee.com") {
+			t.Fatal("expected gitee.com to be logged out")
+		}
+
+		_, runEmptyFlag := buildAuthTestRoot(t)
+		if err := runEmptyFlag("auth", "login", "--token", "   "); err == nil || !strings.Contains(cmdtest.RenderCLIError(err), "token cannot be empty") {
+			t.Fatalf("auth login whitespace token = %v, want token cannot be empty", err)
+		}
+
+		_, rootStdin := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), cobraadapter.Group{
+			Path:    []string{"auth"},
+			Short:   "Manage git authentication",
+			RunHelp: true,
+		})
+		rootStdin.SetIn(strings.NewReader("   \n"))
+		rootStdin.SetOut(new(bytes.Buffer))
+		rootStdin.SetErr(new(bytes.Buffer))
+		rootStdin.SetArgs([]string{"auth", "login"})
+		if err := rootStdin.Execute(); err == nil || !strings.Contains(cmdtest.RenderCLIError(err), "token cannot be empty") {
+			t.Fatalf("auth login empty stdin = %v, want token cannot be empty", err)
+		}
+	})
+
+	t.Run("auth doctor masks stored and git tokens in structured output [tc-001-8]", func(t *testing.T) {
+		t.Setenv("GITEE_TOKEN", "")
+		setupAuthTestConfigDir(t)
+		if err := pkgauth.Login("gitee.com", "super-secret-token-99", "alice"); err != nil {
+			t.Fatalf("Login() error = %v", err)
+		}
+		t.Cleanup(func() { _ = pkgauth.Logout("gitee.com") })
+
+		originalHelper := cmdruntime.GitCredentialHelperGet
+		originalTargets := cmdruntime.GitCredentialTargetsList
+		originalFill := cmdruntime.GitCredentialFill
+		originalInside := cmdruntime.GitIsInsideWorkTree
+		t.Cleanup(func() {
+			cmdruntime.GitCredentialHelperGet = originalHelper
+			cmdruntime.GitCredentialTargetsList = originalTargets
+			cmdruntime.GitCredentialFill = originalFill
+			cmdruntime.GitIsInsideWorkTree = originalInside
+		})
+
+		cmdruntime.GitCredentialHelperGet = func(context.Context) (string, error) { return "manager", nil }
+		cmdruntime.GitCredentialTargetsList = func(context.Context, string) ([]cmdruntime.CredentialTarget, error) { return nil, nil }
+		cmdruntime.GitCredentialFill = func(context.Context, string) (config.HostAuth, error) {
+			return config.HostAuth{Token: "git-secret-token-88", User: "alice"}, nil
+		}
+		cmdruntime.GitIsInsideWorkTree = func(context.Context) (bool, error) { return false, nil }
+
+		buf, run := buildAuthTestRoot(t)
+		if err := run("auth", "doctor", "--json"); err != nil {
+			t.Fatalf("auth doctor --json error = %v", err)
+		}
+		output := buf.String()
+		if strings.Contains(output, "super-secret-token-99") || strings.Contains(output, "git-secret-token-88") {
+			t.Fatalf("doctor --json leaked raw token: %s", output)
+		}
+		if !strings.Contains(output, "su*****************99") || !strings.Contains(output, "gi***************88") {
+			t.Fatalf("doctor --json missing expected masked tokens: %s", output)
+		}
+	})
+}

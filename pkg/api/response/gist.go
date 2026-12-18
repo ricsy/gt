@@ -55,3 +55,10 @@ type CreateGistCommentOptions struct {
 type UpdateGistCommentOptions struct {
 	Body string `json:"body"`
 }
+
+// ListGistsOptions contains the optional parameters for ListGists
+type ListGistsOptions struct {
+	Since   string `json:"since,omitempty"`
+	Page    int    `json:"page,omitempty"`
+	PerPage int    `json:"per_page,omitempty"`
+}

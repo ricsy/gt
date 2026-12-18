@@ -163,9 +163,5 @@ func (c *Client) DeleteGistComment(gistID string, commentID int64) error {
 	return c.DoFromEndpoint(Gists.DeleteComment, []interface{}{gistID, commentID}, nil, nil)
 }
 
-// ListGistsOptions contains the optional parameters for ListGists
-type ListGistsOptions struct {
-	Since   string `json:"since,omitempty"`
-	Page    int    `json:"page,omitempty"`
-	PerPage int    `json:"per_page,omitempty"`
-}
+// ListGistsOptions is an alias for response.ListGistsOptions
+type ListGistsOptions = response.ListGistsOptions

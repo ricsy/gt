@@ -1,6 +1,9 @@
 package api
 
-import "github.com/ricsy/gt/pkg/api/response"
+import (
+	"github.com/ricsy/gt/pkg/api/response"
+	"github.com/ricsy/gt/pkg/util"
+)
 
 // CreateCheckRunOptions is an alias for response.CreateCheckRunOptions
 type CreateCheckRunOptions = response.CreateCheckRunOptions
@@ -44,9 +47,8 @@ func (c *Client) UpdateCheckRun(owner, repo string, checkRunID int64, opts Updat
 // GetCheckRunAnnotations gets annotations for a check run
 func (c *Client) GetCheckRunAnnotations(owner, repo string, checkRunID int64, opts ListCheckRunsOptions) ([]response.CheckAnnotation, error) {
 	var annotations []response.CheckAnnotation
-	path := CheckRuns.GetAnnotations.Build(owner, repo, checkRunID)
-	query := buildOptionalQuery(paginationParams(opts.Page, opts.PerPage)...)
-	err := c.Do("GET", path+query, nil, &annotations)
+	query := util.BuildQuery(paginationParams(opts.Page, opts.PerPage)...)
+	err := c.doFromEndpointWithQuery(CheckRuns.GetAnnotations, []interface{}{owner, repo, checkRunID}, query, nil, &annotations)
 	if err != nil {
 		return nil, err
 	}
@@ -56,9 +58,7 @@ func (c *Client) GetCheckRunAnnotations(owner, repo string, checkRunID int64, op
 // ListCommitCheckRuns lists check runs for a commit
 func (c *Client) ListCommitCheckRuns(owner, repo, ref string, opts ListCheckRunsOptions) ([]response.CheckRun, error) {
 	var result response.CheckRunList
-	path := CheckRuns.GetCommitCheckRuns.Build(owner, repo, ref)
-	query := buildOptionalQuery(paginationParams(opts.Page, opts.PerPage)...)
-	err := c.Do("GET", path+query, nil, &result)
+	err := c.DoFromEndpoint(CheckRuns.GetCommitCheckRuns, []interface{}{owner, repo, ref}, opts, &result)
 	if err != nil {
 		return nil, err
 	}

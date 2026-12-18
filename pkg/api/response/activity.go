@@ -14,8 +14,12 @@ type Event struct {
 	Payload   json.RawMessage `json:"payload"`
 }
 
-// ListActivityOptions contains pagination options for activity list endpoints.
+// ListActivityOptions contains pagination, cursor, and sort options for activity list endpoints.
 type ListActivityOptions struct {
-	Page    int `json:"page,omitempty"`
-	PerPage int `json:"per_page,omitempty"`
+	Page      int    `json:"page,omitempty"`
+	PerPage   int    `json:"per_page,omitempty"`
+	PrevID    int    `json:"prev_id,omitempty"`
+	Limit     int    `json:"limit,omitempty"`
+	Sort      string `json:"sort,omitempty"`
+	Direction string `json:"direction,omitempty"`
 }

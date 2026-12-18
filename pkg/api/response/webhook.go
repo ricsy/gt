@@ -42,3 +42,9 @@ type UpdateWebhookOptions struct {
 	NoteEvents          *bool  `json:"note_events,omitempty"`
 	MergeRequestsEvents *bool  `json:"merge_requests_events,omitempty"`
 }
+
+// ListWebhooksOptions contains optional parameters for ListWebhooks
+type ListWebhooksOptions struct {
+	Page    int `json:"page,omitempty"`
+	PerPage int `json:"per_page,omitempty"`
+}

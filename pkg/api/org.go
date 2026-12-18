@@ -84,7 +84,7 @@ func buildListOrgReposQuery(opts ListOrgReposOptions) string {
 	if opts.Type != "" {
 		params = append(params, "type", opts.Type)
 	}
-	params = append(params, paginationParams(opts.Page, 0)...)
+	params = append(params, paginationParams(opts.Page, opts.PerPage)...)
 	return util.BuildQuery(params...)
 }
 

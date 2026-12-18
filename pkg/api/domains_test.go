@@ -569,6 +569,50 @@ func TestClient_MigratedQueryEndpoints(t *testing.T) {
 				)
 			},
 		},
+		{
+			name:      "org-repos-with-per-page",
+			wantPath:  "/api/v5/orgs/gitee/repos",
+			wantQuery: "page=2&per_page=50&type=public",
+			respJSON:  `[]`,
+			call: func(c *Client) error {
+				_, err := c.ListOrgRepos("gitee", ListOrgReposOptions{Type: "public", Page: 2, PerPage: 50})
+				return err
+			},
+		},
+		{
+			name:      "check-runs-with-filters",
+			wantPath:  "/api/v5/repos/gitee/demo/commits/main/check-runs",
+			wantQuery: "check_name=ci&filter=latest&page=1&per_page=20&pull_request_id=7&status=completed",
+			respJSON:  `{"total_count":0,"check_runs":[]}`,
+			call: func(c *Client) error {
+				_, err := c.ListCommitCheckRuns("gitee", "demo", "main", ListCheckRunsOptions{
+					PullRequestID: 7,
+					CheckName:     "ci",
+					Status:        "completed",
+					Filter:        "latest",
+					Page:          1,
+					PerPage:       20,
+				})
+				return err
+			},
+		},
+		{
+			name:      "activity-subscriptions-with-sort-and-cursor",
+			wantPath:  "/api/v5/users/alice/subscriptions",
+			wantQuery: "direction=desc&limit=20&page=1&per_page=10&prev_id=99&sort=last_push",
+			respJSON:  `[]`,
+			call: func(c *Client) error {
+				_, err := c.ListUserSubscriptions("alice", ListActivityOptions{
+					Page:      1,
+					PerPage:   10,
+					PrevID:    99,
+					Limit:     20,
+					Sort:      "last_push",
+					Direction: "desc",
+				})
+				return err
+			},
+		},
 	}
 
 	for _, tc := range cases {

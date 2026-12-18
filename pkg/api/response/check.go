@@ -97,6 +97,10 @@ type UpdateCheckRunOptions struct {
 }
 
 type ListCheckRunsOptions struct {
-	Page    int
-	PerPage int
+	PullRequestID int    `json:"pull_request_id,omitempty"`
+	CheckName     string `json:"check_name,omitempty"`
+	Status        string `json:"status,omitempty"`
+	Filter        string `json:"filter,omitempty"`
+	Page          int    `json:"page,omitempty"`
+	PerPage       int    `json:"per_page,omitempty"`
 }

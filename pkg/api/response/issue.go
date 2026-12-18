@@ -149,6 +149,7 @@ type UpdateIssueRequest struct {
 	Labels        string  `json:"labels,omitempty"`
 	Program       string  `json:"program,omitempty"`
 	SecurityHole  bool    `json:"security_hole,omitempty"`
+	CVEID         string  `json:"cve_id,omitempty"`
 	Branch        string  `json:"branch,omitempty"`
 	ParentID      int     `json:"parent_id,omitempty"`
 }

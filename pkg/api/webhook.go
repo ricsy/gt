@@ -16,11 +16,8 @@ type CreateWebhookOptions = response.CreateWebhookOptions
 // UpdateWebhookOptions is an alias for response.UpdateWebhookOptions
 type UpdateWebhookOptions = response.UpdateWebhookOptions
 
-// ListWebhooksOptions contains optional parameters for ListWebhooks
-type ListWebhooksOptions struct {
-	Page    int
-	PerPage int
-}
+// ListWebhooksOptions is an alias for response.ListWebhooksOptions
+type ListWebhooksOptions = response.ListWebhooksOptions
 
 // ListWebhooks lists webhooks for a repository
 func (c *Client) ListWebhooks(owner, repo string, opts ListWebhooksOptions) ([]Webhook, error) {

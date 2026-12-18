@@ -55,6 +55,7 @@ type ListOrgsOptions struct {
 
 // ListOrgReposOptions contains options for listing org repos.
 type ListOrgReposOptions struct {
-	Type string
-	Page int
+	Type    string
+	Page    int
+	PerPage int
 }

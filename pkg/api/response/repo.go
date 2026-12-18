@@ -109,6 +109,10 @@ type CreateBranchOptions struct {
 
 type ListRepoCommitsOptions struct {
 	SHA     string `json:"sha,omitempty"`
+	Path    string `json:"path,omitempty"`
+	Author  string `json:"author,omitempty"`
+	Since   string `json:"since,omitempty"`
+	Until   string `json:"until,omitempty"`
 	Page    int    `json:"page,omitempty"`
 	PerPage int    `json:"per_page,omitempty"`
 }

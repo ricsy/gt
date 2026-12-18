@@ -49,49 +49,49 @@ func TestEnterpriseExecutionContracts(t *testing.T) {
 		{
 			Name:    "enterprise list with admin flag [tc-009-1]",
 			Args:    []string{"enterprise", "list", "--admin", "--page", "1", "--per-page", "10"},
-			Handler: cmdtest.QueryJSONHandler(t, http.MethodGet, "/api/v5/user/enterprises", map[string]string{"admin": "true", "page": "1", "per_page": "10"}, http.StatusOK, `[{"path":"gitee","name":"Gitee Enterprise"}]`),
+			Handler: cmdtest.QueryJSONHandler(http.MethodGet, "/api/v5/user/enterprises", map[string]string{"admin": "true", "page": "1", "per_page": "10"}, http.StatusOK, `[{"path":"gitee","name":"Gitee Enterprise"}]`),
 			WantOut: []string{"gitee\tGitee Enterprise"},
 		},
 		{
 			Name:    "enterprise view [tc-009-1]",
 			Args:    []string{"enterprise", "view", "gitee"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/enterprises/gitee", http.StatusOK, `{"path":"gitee","name":"Gitee Enterprise"}`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/enterprises/gitee", http.StatusOK, `{"path":"gitee","name":"Gitee Enterprise"}`),
 			WantOut: []string{"gitee\tGitee Enterprise"},
 		},
 		{
 			Name:    "enterprise repo list [tc-009-1]",
 			Args:    []string{"enterprise", "repo", "gitee", "--search", "demo", "--type", "public", "--direct", "--page", "1", "--per-page", "10"},
-			Handler: cmdtest.QueryJSONHandler(t, http.MethodGet, "/api/v5/enterprises/gitee/repos", map[string]string{"search": "demo", "type": "public", "direct": "true"}, http.StatusOK, `[{"full_name":"gitee/demo","description":"Demo repo"}]`),
+			Handler: cmdtest.QueryJSONHandler(http.MethodGet, "/api/v5/enterprises/gitee/repos", map[string]string{"search": "demo", "type": "public", "direct": "true"}, http.StatusOK, `[{"full_name":"gitee/demo","description":"Demo repo"}]`),
 			WantOut: []string{"gitee/demo\tDemo repo"},
 		},
 		{
 			Name:    "enterprise pr list [tc-009-1]",
 			Args:    []string{"enterprise", "pr", "gitee", "--state", "open", "--repo", "demo", "--head", "dev", "--base", "master", "--labels", "bug", "--program-id", "1", "--milestone-number", "2", "--page", "1", "--per-page", "10"},
-			Handler: cmdtest.QueryJSONHandler(t, http.MethodGet, "/api/v5/enterprise/gitee/pull_requests", map[string]string{"state": "open", "repo": "demo", "program_id": "1", "milestone_number": "2"}, http.StatusOK, `[{"number":42,"state":"open","title":"Fix bug"}]`),
+			Handler: cmdtest.QueryJSONHandler(http.MethodGet, "/api/v5/enterprise/gitee/pull_requests", map[string]string{"state": "open", "repo": "demo", "program_id": "1", "milestone_number": "2"}, http.StatusOK, `[{"number":42,"state":"open","title":"Fix bug"}]`),
 			WantOut: []string{"#42\topen\tFix bug"},
 		},
 		{
 			Name:    "enterprise member list [tc-009-1]",
 			Args:    []string{"enterprise", "member", "list", "gitee", "--role", "admin", "--page", "1", "--per-page", "10"},
-			Handler: cmdtest.QueryJSONHandler(t, http.MethodGet, "/api/v5/enterprises/gitee/members", map[string]string{"role": "admin"}, http.StatusOK, `[{"user":{"login":"alice","name":"Alice"},"role":"admin","active":true}]`),
+			Handler: cmdtest.QueryJSONHandler(http.MethodGet, "/api/v5/enterprises/gitee/members", map[string]string{"role": "admin"}, http.StatusOK, `[{"user":{"login":"alice","name":"Alice"},"role":"admin","active":true}]`),
 			WantOut: []string{"alice\tAlice\tadmin\tactive=true"},
 		},
 		{
 			Name:    "enterprise member search [tc-009-1]",
 			Args:    []string{"enterprise", "member", "search", "gitee", "--query-type", "username", "--query-value", "alice"},
-			Handler: cmdtest.QueryJSONHandler(t, http.MethodGet, "/api/v5/enterprises/gitee/members/search", map[string]string{"query_type": "username", "query_value": "alice"}, http.StatusOK, `{"user":{"login":"alice","name":"Alice"},"role":"admin","active":true}`),
+			Handler: cmdtest.QueryJSONHandler(http.MethodGet, "/api/v5/enterprises/gitee/members/search", map[string]string{"query_type": "username", "query_value": "alice"}, http.StatusOK, `{"user":{"login":"alice","name":"Alice"},"role":"admin","active":true}`),
 			WantOut: []string{"alice\tAlice\tadmin\tactive=true"},
 		},
 		{
 			Name:    "enterprise member view [tc-009-1]",
 			Args:    []string{"enterprise", "member", "view", "gitee", "alice"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/enterprises/gitee/members/alice", http.StatusOK, `{"user":{"login":"alice","name":"Alice"},"role":"member","active":true}`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/enterprises/gitee/members/alice", http.StatusOK, `{"user":{"login":"alice","name":"Alice"},"role":"member","active":true}`),
 			WantOut: []string{"alice\tAlice\tmember\tactive=true"},
 		},
 		{
 			Name: "enterprise member add [tc-009-1]",
 			Args: []string{"enterprise", "member", "add", "gitee", "--username", "alice", "--email", "alice@example.com", "--role", "member", "--name", "Alice"},
-			Handler: func(req *http.Request) (*http.Response, error) {
+			Handler: func(t *testing.T, req *http.Request) (*http.Response, error) {
 				cmdtest.AssertRequest(t, req, http.MethodPost, "/api/v5/enterprises/gitee/members")
 				payload := cmdtest.DecodeJSONBody(t, req)
 				if payload["username"] != "alice" || payload["email"] != "alice@example.com" || payload["role"] != "member" {
@@ -104,13 +104,13 @@ func TestEnterpriseExecutionContracts(t *testing.T) {
 		{
 			Name:    "enterprise member update [tc-009-1]",
 			Args:    []string{"enterprise", "member", "update", "gitee", "alice", "--role", "admin", "--name", "AliceUpdated", "--active"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodPut, "/api/v5/enterprises/gitee/members/alice", http.StatusOK, `{"user":{"login":"alice","name":"AliceUpdated"},"role":"admin","active":true}`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodPut, "/api/v5/enterprises/gitee/members/alice", http.StatusOK, `{"user":{"login":"alice","name":"AliceUpdated"},"role":"admin","active":true}`),
 			WantOut: []string{"alice\tAliceUpdated\tadmin\tactive=true"},
 		},
 		{
 			Name:    "enterprise member remove [tc-009-1]",
 			Args:    []string{"enterprise", "member", "remove", "gitee", "alice"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodDelete, "/api/v5/enterprises/gitee/members/alice", http.StatusNoContent, ""),
+			Handler: cmdtest.StaticJSONHandler(http.MethodDelete, "/api/v5/enterprises/gitee/members/alice", http.StatusNoContent, ""),
 			WantOut: []string{"Removed enterprise member: alice"},
 		},
 		{

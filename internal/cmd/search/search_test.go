@@ -61,7 +61,7 @@ func TestSearchExecutionContracts(t *testing.T) {
 		{
 			Name:    "search repos maps filters and renders matches [tc-009-1]",
 			Args:    []string{"search", "repos", "--q", "gt", "--owner", "gitee", "--language", "go", "--fork", "--sort", "stars_count", "--order", "desc", "--page", "1", "--per-page", "10"},
-			Handler: cmdtest.QueryJSONHandler(t, http.MethodGet, "/api/v5/search/repositories", map[string]string{"q": "gt", "owner": "gitee", "language": "go", "fork": "true", "sort": "stars_count"}, http.StatusOK, `[{"full_name":"gitee/demo","description":"CLI tool"}]`),
+			Handler: cmdtest.QueryJSONHandler(http.MethodGet, "/api/v5/search/repositories", map[string]string{"q": "gt", "owner": "gitee", "language": "go", "fork": "true", "sort": "stars_count"}, http.StatusOK, `[{"full_name":"gitee/demo","description":"CLI tool"}]`),
 			WantOut: []string{"gitee/demo - CLI tool"},
 		},
 		{
@@ -73,7 +73,7 @@ func TestSearchExecutionContracts(t *testing.T) {
 		{
 			Name:    "search issues maps filters [tc-009-1]",
 			Args:    []string{"search", "issues", "--q", "crash", "--repo", "gitee/demo", "--language", "go", "--label", "bug", "--state", "open", "--author", "alice", "--assignee", "bob", "--sort", "created_at", "--order", "desc", "--page", "1", "--per-page", "5"},
-			Handler: cmdtest.QueryJSONHandler(t, http.MethodGet, "/api/v5/search/issues", map[string]string{"q": "crash", "repo": "gitee/demo", "label": "bug", "state": "open", "author": "alice", "assignee": "bob"}, http.StatusOK, `[{"number":"I1AB","title":"Fix crash","state":"open"}]`),
+			Handler: cmdtest.QueryJSONHandler(http.MethodGet, "/api/v5/search/issues", map[string]string{"q": "crash", "repo": "gitee/demo", "label": "bug", "state": "open", "author": "alice", "assignee": "bob"}, http.StatusOK, `[{"number":"I1AB","title":"Fix crash","state":"open"}]`),
 			WantOut: []string{"#I1AB Fix crash [open]"},
 		},
 		{
@@ -85,7 +85,7 @@ func TestSearchExecutionContracts(t *testing.T) {
 		{
 			Name:    "search users maps query [tc-009-1]",
 			Args:    []string{"search", "users", "--q", "alice", "--sort", "joined_at", "--order", "asc", "--page", "1", "--per-page", "10"},
-			Handler: cmdtest.QueryJSONHandler(t, http.MethodGet, "/api/v5/search/users", map[string]string{"q": "alice", "sort": "joined_at", "order": "asc"}, http.StatusOK, `[{"login":"alice","name":"Alice"}]`),
+			Handler: cmdtest.QueryJSONHandler(http.MethodGet, "/api/v5/search/users", map[string]string{"q": "alice", "sort": "joined_at", "order": "asc"}, http.StatusOK, `[{"login":"alice","name":"Alice"}]`),
 			WantOut: []string{"alice - Alice"},
 		},
 		{

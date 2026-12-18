@@ -34,7 +34,7 @@ func TestEmailExecutionContracts(t *testing.T) {
 		{
 			Name:    "list emails with verified and unknown state [tc-009-1]",
 			Args:    []string{"email", "list"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/emails", http.StatusOK, `[{"email":"alice@example.com","verified":true,"state":"confirmed"},{"email":"pending@example.com","verified":false,"state":""}]`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/emails", http.StatusOK, `[{"email":"alice@example.com","verified":true,"state":"confirmed"},{"email":"pending@example.com","verified":false,"state":""}]`),
 			WantOut: []string{"alice@example.com (confirmed) [verified]", "pending@example.com (unknown)"},
 		},
 		{

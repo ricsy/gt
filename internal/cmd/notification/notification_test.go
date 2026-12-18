@@ -66,55 +66,55 @@ func TestNotificationExecutionContracts(t *testing.T) {
 		{
 			Name:    "repo notifications list with unread badge [tc-008-1]",
 			Args:    []string{"notification", "repo", "list", "--owner", "gitee", "--repo", "demo", "--unread", "--participating", "--type", "event", "--ids", "5", "--page", "1", "--per-page", "10"},
-			Handler: cmdtest.QueryJSONHandler(t, http.MethodGet, "/api/v5/repos/gitee/demo/notifications", map[string]string{"unread": "true", "participating": "true", "type": "event", "ids": "5"}, http.StatusOK, `{"total_count":1,"list":[{"id":5,"unread":true,"subject":{"title":"PR review"},"repository":{"full_name":"gitee/demo"}}]}`),
+			Handler: cmdtest.QueryJSONHandler(http.MethodGet, "/api/v5/repos/gitee/demo/notifications", map[string]string{"unread": "true", "participating": "true", "type": "event", "ids": "5"}, http.StatusOK, `{"total_count":1,"list":[{"id":5,"unread":true,"subject":{"title":"PR review"},"repository":{"full_name":"gitee/demo"}}]}`),
 			WantOut: []string{"Total: 1 notifications", "#5 PR review [UNREAD] - gitee/demo"},
 		},
 		{
 			Name:    "repo notifications mark-read [tc-008-1]",
 			Args:    []string{"notification", "repo", "mark-read", "--owner", "gitee", "--repo", "demo", "--ids", "5,6"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodPut, "/api/v5/repos/gitee/demo/notifications", http.StatusNoContent, ""),
+			Handler: cmdtest.StaticJSONHandler(http.MethodPut, "/api/v5/repos/gitee/demo/notifications", http.StatusNoContent, ""),
 			WantOut: []string{"Notifications marked as read"},
 		},
 		{
 			Name:    "thread list empty renders fallback [tc-008-3]",
 			Args:    []string{"notification", "thread", "list"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/notifications/threads", http.StatusOK, `{"total_count":0,"list":[]}`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/notifications/threads", http.StatusOK, `{"total_count":0,"list":[]}`),
 			WantOut: []string{"No notifications found"},
 		},
 		{
 			Name:    "thread mark-all-read [tc-008-1]",
 			Args:    []string{"notification", "thread", "mark-all-read", "--ids", "5"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodPut, "/api/v5/notifications/threads", http.StatusNoContent, ""),
+			Handler: cmdtest.StaticJSONHandler(http.MethodPut, "/api/v5/notifications/threads", http.StatusNoContent, ""),
 			WantOut: []string{"All notifications marked as read"},
 		},
 		{
 			Name:    "thread view [tc-008-1]",
 			Args:    []string{"notification", "thread", "view", "5"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/notifications/threads/5", http.StatusOK, `{"id":5,"type":"referer","unread":false,"updated_at":"2026-01-01T00:00:00Z","html_url":"https://gitee.com/n/5","actor":{"name":"alice"},"repository":{"full_name":"gitee/demo"},"subject":{"title":"Issue #1","url":"https://gitee.com/api/v5/issues/1"}}`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/notifications/threads/5", http.StatusOK, `{"id":5,"type":"referer","unread":false,"updated_at":"2026-01-01T00:00:00Z","html_url":"https://gitee.com/n/5","actor":{"name":"alice"},"repository":{"full_name":"gitee/demo"},"subject":{"title":"Issue #1","url":"https://gitee.com/api/v5/issues/1"}}`),
 			WantOut: []string{"ID: 5", "Type: referer", "Unread: false", "Subject: Issue #1", "Repository: gitee/demo", "Actor: alice"},
 		},
 		{
 			Name:    "thread mark-read single [tc-008-1]",
 			Args:    []string{"notification", "thread", "mark-read", "5"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodPatch, "/api/v5/notifications/threads/5", http.StatusNoContent, ""),
+			Handler: cmdtest.StaticJSONHandler(http.MethodPatch, "/api/v5/notifications/threads/5", http.StatusNoContent, ""),
 			WantOut: []string{"Notification 5 marked as read"},
 		},
 		{
 			Name:    "notification count with unread query [tc-008-1]",
 			Args:    []string{"notification", "count", "--unread"},
-			Handler: cmdtest.QueryJSONHandler(t, http.MethodGet, "/api/v5/notifications/count", map[string]string{"unread": "true"}, http.StatusOK, `{"total_count":3,"notification_count":2,"message_count":1}`),
+			Handler: cmdtest.QueryJSONHandler(http.MethodGet, "/api/v5/notifications/count", map[string]string{"unread": "true"}, http.StatusOK, `{"total_count":3,"notification_count":2,"message_count":1}`),
 			WantOut: []string{"Total: 3", "Notifications: 2", "Messages: 1"},
 		},
 		{
 			Name:    "message list [tc-008-1]",
 			Args:    []string{"notification", "message", "list", "--unread", "--page", "1", "--per-page", "10"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/notifications/messages", http.StatusOK, `{"total_count":1,"list":[{"id":9,"unread":true,"content":"hi","sender":{"name":"alice"}}]}`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/notifications/messages", http.StatusOK, `{"total_count":1,"list":[{"id":9,"unread":true,"content":"hi","sender":{"name":"alice"}}]}`),
 			WantOut: []string{"Total: 1 messages", "#9 alice [UNREAD] - hi"},
 		},
 		{
 			Name: "message create [tc-008-1]",
 			Args: []string{"notification", "message", "create", "--username", "alice", "--content", "hello"},
-			Handler: func(req *http.Request) (*http.Response, error) {
+			Handler: func(t *testing.T, req *http.Request) (*http.Response, error) {
 				cmdtest.AssertRequest(t, req, http.MethodPost, "/api/v5/notifications/messages")
 				payload := cmdtest.DecodeJSONBody(t, req)
 				if payload["username"] != "alice" || payload["content"] != "hello" {
@@ -127,19 +127,19 @@ func TestNotificationExecutionContracts(t *testing.T) {
 		{
 			Name:    "message mark-all-read [tc-008-1]",
 			Args:    []string{"notification", "message", "mark-all-read", "--ids", "9"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodPut, "/api/v5/notifications/messages", http.StatusNoContent, ""),
+			Handler: cmdtest.StaticJSONHandler(http.MethodPut, "/api/v5/notifications/messages", http.StatusNoContent, ""),
 			WantOut: []string{"All messages marked as read"},
 		},
 		{
 			Name:    "message view [tc-008-1]",
 			Args:    []string{"notification", "message", "view", "9"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/notifications/messages/9", http.StatusOK, `{"id":9,"unread":true,"content":"hi","sender":{"name":"alice"},"url":"https://gitee.com/api/v5/m/9","html_url":"https://gitee.com/m/9","updated_at":"2026-01-01"}`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/notifications/messages/9", http.StatusOK, `{"id":9,"unread":true,"content":"hi","sender":{"name":"alice"},"url":"https://gitee.com/api/v5/m/9","html_url":"https://gitee.com/m/9","updated_at":"2026-01-01"}`),
 			WantOut: []string{"ID: 9", "Unread: true", "Content: hi", "Sender: alice", "URL: https://gitee.com/api/v5/m/9"},
 		},
 		{
 			Name:    "message mark-read [tc-008-1]",
 			Args:    []string{"notification", "message", "mark-read", "9"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodPatch, "/api/v5/notifications/messages/9", http.StatusNoContent, ""),
+			Handler: cmdtest.StaticJSONHandler(http.MethodPatch, "/api/v5/notifications/messages/9", http.StatusNoContent, ""),
 			WantOut: []string{"Message 9 marked as read"},
 		},
 		{

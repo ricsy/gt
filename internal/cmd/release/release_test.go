@@ -230,7 +230,7 @@ func TestReleaseWorkflowContracts(t *testing.T) {
 		})
 
 		t.Run("view", func(t *testing.T) {
-			cmdtest.StubCommandHTTPClient(t, cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/repos/gitee/demo/releases/tags/v1.0.0", http.StatusOK, `{"id":99,"tag_name":"v1.0.0","name":"Release 1.0","target_commitish":"main","prerelease":false,"body":"Release notes"}`))
+			cmdtest.StubCommandHTTPClient(t, cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/repos/gitee/demo/releases/tags/v1.0.0", http.StatusOK, `{"id":99,"tag_name":"v1.0.0","name":"Release 1.0","target_commitish":"main","prerelease":false,"body":"Release notes"}`).Bind(t))
 
 			_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), releaseGroup)
 			stdout, _, err := cmdtest.ExecuteCommand(root, "release", "view", "v1.0.0", "--repo", "gitee/demo")

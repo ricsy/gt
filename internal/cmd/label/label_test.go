@@ -56,7 +56,7 @@ func TestLabelExecutionContracts(t *testing.T) {
 		{
 			Name:    "repo label list [tc-008-1]",
 			Args:    []string{"label", "list", "--owner", "gitee", "--repo", "demo"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/repos/gitee/demo/labels", http.StatusOK, `[{"id":1,"name":"bug","color":"ff0000"}]`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/repos/gitee/demo/labels", http.StatusOK, `[{"id":1,"name":"bug","color":"ff0000"}]`),
 			WantOut: []string{"bug [ff0000]"},
 		},
 		{
@@ -68,37 +68,37 @@ func TestLabelExecutionContracts(t *testing.T) {
 		{
 			Name:    "repo label view [tc-008-1]",
 			Args:    []string{"label", "view", "bug", "--owner", "gitee", "--repo", "demo"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/repos/gitee/demo/labels/bug", http.StatusOK, `{"id":1,"name":"bug","color":"ff0000","url":"https://gitee.com/gitee/demo/labels/bug"}`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/repos/gitee/demo/labels/bug", http.StatusOK, `{"id":1,"name":"bug","color":"ff0000","url":"https://gitee.com/gitee/demo/labels/bug"}`),
 			WantOut: []string{"Name: bug", "Color: ff0000", "ID: 1", "URL: https://gitee.com/gitee/demo/labels/bug"},
 		},
 		{
 			Name:    "repo label create [tc-008-1]",
 			Args:    []string{"label", "create", "--owner", "gitee", "--repo", "demo", "--name", "bug", "--color", "ff0000"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodPost, "/api/v5/repos/gitee/demo/labels", http.StatusCreated, `{"id":1,"name":"bug","color":"ff0000"}`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodPost, "/api/v5/repos/gitee/demo/labels", http.StatusCreated, `{"id":1,"name":"bug","color":"ff0000"}`),
 			WantOut: []string{"Label created: bug [ff0000]"},
 		},
 		{
 			Name:    "repo label update [tc-008-1]",
 			Args:    []string{"label", "update", "bug", "--owner", "gitee", "--repo", "demo", "--new-name", "feature", "--new-color", "00ff00"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodPatch, "/api/v5/repos/gitee/demo/labels/bug", http.StatusOK, `{"id":1,"name":"feature","color":"00ff00"}`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodPatch, "/api/v5/repos/gitee/demo/labels/bug", http.StatusOK, `{"id":1,"name":"feature","color":"00ff00"}`),
 			WantOut: []string{"Label updated: feature [00ff00]"},
 		},
 		{
 			Name:    "repo label delete [tc-008-1]",
 			Args:    []string{"label", "delete", "bug", "--owner", "gitee", "--repo", "demo"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodDelete, "/api/v5/repos/gitee/demo/labels/bug", http.StatusNoContent, ""),
+			Handler: cmdtest.StaticJSONHandler(http.MethodDelete, "/api/v5/repos/gitee/demo/labels/bug", http.StatusNoContent, ""),
 			WantOut: []string{"Label bug deleted"},
 		},
 		{
 			Name:    "issue label list [tc-008-1]",
 			Args:    []string{"label", "issue", "list", "I123", "--owner", "gitee", "--repo", "demo"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/repos/gitee/demo/issues/I123/labels", http.StatusOK, `[{"id":2,"name":"docs","color":"0000ff"}]`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/repos/gitee/demo/issues/I123/labels", http.StatusOK, `[{"id":2,"name":"docs","color":"0000ff"}]`),
 			WantOut: []string{"docs [0000ff]"},
 		},
 		{
 			Name: "issue label add splits comma-separated names [tc-008-3]",
 			Args: []string{"label", "issue", "add", "I123", "--owner", "gitee", "--repo", "demo", "--names", "bug,docs"},
-			Handler: func(req *http.Request) (*http.Response, error) {
+			Handler: func(t *testing.T, req *http.Request) (*http.Response, error) {
 				cmdtest.AssertRequest(t, req, http.MethodPost, "/api/v5/repos/gitee/demo/issues/I123/labels")
 				raw, err := io.ReadAll(req.Body)
 				if err != nil {
@@ -118,25 +118,25 @@ func TestLabelExecutionContracts(t *testing.T) {
 		{
 			Name:    "issue label replace [tc-008-1]",
 			Args:    []string{"label", "issue", "replace", "I123", "--owner", "gitee", "--repo", "demo", "--names", "feature"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodPut, "/api/v5/repos/gitee/demo/issues/I123/labels", http.StatusOK, `[{"name":"feature"}]`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodPut, "/api/v5/repos/gitee/demo/issues/I123/labels", http.StatusOK, `[{"name":"feature"}]`),
 			WantOut: []string{"Labels replaced:", "feature"},
 		},
 		{
 			Name:    "issue label remove-all [tc-008-1]",
 			Args:    []string{"label", "issue", "remove-all", "I123", "--owner", "gitee", "--repo", "demo"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodDelete, "/api/v5/repos/gitee/demo/issues/I123/labels", http.StatusNoContent, ""),
+			Handler: cmdtest.StaticJSONHandler(http.MethodDelete, "/api/v5/repos/gitee/demo/issues/I123/labels", http.StatusNoContent, ""),
 			WantOut: []string{"All labels removed from issue #I123"},
 		},
 		{
 			Name:    "issue label remove single [tc-008-1]",
 			Args:    []string{"label", "issue", "remove", "I123", "bug", "--owner", "gitee", "--repo", "demo"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodDelete, "/api/v5/repos/gitee/demo/issues/I123/labels/bug", http.StatusNoContent, ""),
+			Handler: cmdtest.StaticJSONHandler(http.MethodDelete, "/api/v5/repos/gitee/demo/issues/I123/labels/bug", http.StatusNoContent, ""),
 			WantOut: []string{"Label 'bug' removed from issue #I123"},
 		},
 		{
 			Name:    "project label list [tc-008-1]",
 			Args:    []string{"label", "project", "list", "--owner", "gitee", "--repo", "demo"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/repos/gitee/demo/project_labels", http.StatusOK, `[{"id":10,"name":"backend"}]`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/repos/gitee/demo/project_labels", http.StatusOK, `[{"id":10,"name":"backend"}]`),
 			WantOut: []string{"backend (id: 10)"},
 		},
 		{
@@ -148,31 +148,31 @@ func TestLabelExecutionContracts(t *testing.T) {
 		{
 			Name:    "project label add [tc-008-1]",
 			Args:    []string{"label", "project", "add", "--owner", "gitee", "--repo", "demo", "--names", "backend"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodPost, "/api/v5/repos/gitee/demo/project_labels", http.StatusCreated, `[{"id":10,"name":"backend"}]`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodPost, "/api/v5/repos/gitee/demo/project_labels", http.StatusCreated, `[{"id":10,"name":"backend"}]`),
 			WantOut: []string{"Labels added:", "backend (id: 10)"},
 		},
 		{
 			Name:    "project label replace [tc-008-1]",
 			Args:    []string{"label", "project", "replace", "--owner", "gitee", "--repo", "demo", "--names", "api"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodPut, "/api/v5/repos/gitee/demo/project_labels", http.StatusOK, `[{"id":11,"name":"api"}]`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodPut, "/api/v5/repos/gitee/demo/project_labels", http.StatusOK, `[{"id":11,"name":"api"}]`),
 			WantOut: []string{"Labels replaced:", "api (id: 11)"},
 		},
 		{
 			Name:    "project label remove [tc-008-1]",
 			Args:    []string{"label", "project", "remove", "--owner", "gitee", "--repo", "demo", "--names", "api"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodDelete, "/api/v5/repos/gitee/demo/project_labels", http.StatusNoContent, ""),
+			Handler: cmdtest.StaticJSONHandler(http.MethodDelete, "/api/v5/repos/gitee/demo/project_labels", http.StatusNoContent, ""),
 			WantOut: []string{"Labels removed"},
 		},
 		{
 			Name:    "enterprise label list [tc-008-1]",
 			Args:    []string{"label", "enterprise", "list", "--enterprise", "gitee"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/enterprises/gitee/labels", http.StatusOK, `[{"id":20,"name":"security","color":"112233"}]`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/enterprises/gitee/labels", http.StatusOK, `[{"id":20,"name":"security","color":"112233"}]`),
 			WantOut: []string{"security [112233]"},
 		},
 		{
 			Name:    "enterprise label view [tc-008-1]",
 			Args:    []string{"label", "enterprise", "view", "security", "--enterprise", "gitee"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/enterprises/gitee/labels/security", http.StatusOK, `{"id":20,"name":"security","color":"112233"}`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/enterprises/gitee/labels/security", http.StatusOK, `{"id":20,"name":"security","color":"112233"}`),
 			WantOut: []string{"Name: security", "Color: 112233", "ID: 20"},
 		},
 		{

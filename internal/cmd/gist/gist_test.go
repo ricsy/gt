@@ -57,25 +57,25 @@ func TestGistExecutionContracts(t *testing.T) {
 		{
 			Name:    "gist list with since [tc-009-1]",
 			Args:    []string{"gist", "list", "--since", "2026-01-01T00:00:00Z"},
-			Handler: cmdtest.QueryJSONHandler(t, http.MethodGet, "/api/v5/gists", map[string]string{"since": "2026-01-01T00:00:00Z"}, http.StatusOK, `[{"id":"g1","description":"demo gist"}]`),
+			Handler: cmdtest.QueryJSONHandler(http.MethodGet, "/api/v5/gists", map[string]string{"since": "2026-01-01T00:00:00Z"}, http.StatusOK, `[{"id":"g1","description":"demo gist"}]`),
 			WantOut: []string{"g1 [demo gist]"},
 		},
 		{
 			Name:    "gist starred empty [tc-009-3]",
 			Args:    []string{"gist", "starred"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/gists/starred", http.StatusOK, `[]`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/gists/starred", http.StatusOK, `[]`),
 			WantOut: []string{"No starred gists found"},
 		},
 		{
 			Name:    "gist view [tc-009-1]",
 			Args:    []string{"gist", "view", "g1"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/gists/g1", http.StatusOK, `{"id":"g1","description":"demo","public":true,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-02T00:00:00Z","url":"https://gitee.com/gists/g1"}`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/gists/g1", http.StatusOK, `{"id":"g1","description":"demo","public":true,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-02T00:00:00Z","url":"https://gitee.com/gists/g1"}`),
 			WantOut: []string{"ID: g1", "Description: demo", "Public: true", "URL: https://gitee.com/gists/g1"},
 		},
 		{
 			Name: "gist create [tc-009-1]",
 			Args: []string{"gist", "create", "--description", "hello", "--public", "--files", `{"a.txt":{"content":"hi"}}`},
-			Handler: func(req *http.Request) (*http.Response, error) {
+			Handler: func(t *testing.T, req *http.Request) (*http.Response, error) {
 				cmdtest.AssertRequest(t, req, http.MethodPost, "/api/v5/gists")
 				payload := cmdtest.DecodeJSONBody(t, req)
 				if payload["description"] != "hello" || payload["public"] != true {
@@ -93,7 +93,7 @@ func TestGistExecutionContracts(t *testing.T) {
 		{
 			Name:    "gist update [tc-009-1]",
 			Args:    []string{"gist", "update", "g3", "--description", "new", "--files", `{"a.txt":{"content":"v2"}}`},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodPatch, "/api/v5/gists/g3", http.StatusOK, `{"id":"g3"}`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodPatch, "/api/v5/gists/g3", http.StatusOK, `{"id":"g3"}`),
 			WantOut: []string{"Gist updated: g3"},
 		},
 		{
@@ -104,37 +104,37 @@ func TestGistExecutionContracts(t *testing.T) {
 		{
 			Name:    "gist delete [tc-009-1]",
 			Args:    []string{"gist", "delete", "g3"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodDelete, "/api/v5/gists/g3", http.StatusNoContent, ""),
+			Handler: cmdtest.StaticJSONHandler(http.MethodDelete, "/api/v5/gists/g3", http.StatusNoContent, ""),
 			WantOut: []string{"Gist g3 deleted"},
 		},
 		{
 			Name:    "gist star [tc-009-1]",
 			Args:    []string{"gist", "star", "g3"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodPut, "/api/v5/gists/g3/star", http.StatusNoContent, ""),
+			Handler: cmdtest.StaticJSONHandler(http.MethodPut, "/api/v5/gists/g3/star", http.StatusNoContent, ""),
 			WantOut: []string{"Gist g3 starred"},
 		},
 		{
 			Name:    "gist unstar [tc-009-1]",
 			Args:    []string{"gist", "unstar", "g3"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodDelete, "/api/v5/gists/g3/star", http.StatusNoContent, ""),
+			Handler: cmdtest.StaticJSONHandler(http.MethodDelete, "/api/v5/gists/g3/star", http.StatusNoContent, ""),
 			WantOut: []string{"Gist g3 unstarred"},
 		},
 		{
 			Name:    "gist fork [tc-009-1]",
 			Args:    []string{"gist", "fork", "g3"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodPost, "/api/v5/gists/g3/forks", http.StatusCreated, `{"id":"g4"}`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodPost, "/api/v5/gists/g3/forks", http.StatusCreated, `{"id":"g4"}`),
 			WantOut: []string{"Gist forked: g4"},
 		},
 		{
 			Name:    "gist forks list [tc-009-1]",
 			Args:    []string{"gist", "forks", "g3"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/gists/g3/forks", http.StatusOK, `[{"id":"g4","description":"forked"}]`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/gists/g3/forks", http.StatusOK, `[{"id":"g4","description":"forked"}]`),
 			WantOut: []string{"g4 [forked]"},
 		},
 		{
 			Name:    "gist commits with history [tc-009-1]",
 			Args:    []string{"gist", "commits", "g3"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/gists/g3/commits", http.StatusOK, `{"id":"g3","history":[{"version":"v1"}]}`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/gists/g3/commits", http.StatusOK, `{"id":"g3","history":[{"version":"v1"}]}`),
 			WantOut: []string{"v1"},
 		},
 		{
@@ -146,7 +146,7 @@ func TestGistExecutionContracts(t *testing.T) {
 		{
 			Name:    "gist comment list [tc-009-1]",
 			Args:    []string{"gist", "comment", "list", "g3"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/gists/g3/comments", http.StatusOK, `[{"id":5,"body":"nice"}]`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/gists/g3/comments", http.StatusOK, `[{"id":5,"body":"nice"}]`),
 			WantOut: []string{"5: nice"},
 		},
 		{
@@ -158,7 +158,7 @@ func TestGistExecutionContracts(t *testing.T) {
 		{
 			Name:    "gist comment view [tc-009-1]",
 			Args:    []string{"gist", "comment", "view", "g3", "5"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/gists/g3/comments/5", http.StatusOK, `{"id":5,"body":"nice","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-02T00:00:00Z"}`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/gists/g3/comments/5", http.StatusOK, `{"id":5,"body":"nice","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-02T00:00:00Z"}`),
 			WantOut: []string{"ID: 5", "Body: nice"},
 		},
 		{
@@ -169,13 +169,13 @@ func TestGistExecutionContracts(t *testing.T) {
 		{
 			Name:    "gist comment create [tc-009-1]",
 			Args:    []string{"gist", "comment", "create", "g3", "--body", "hi"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodPost, "/api/v5/gists/g3/comments", http.StatusCreated, `{"id":6,"body":"hi"}`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodPost, "/api/v5/gists/g3/comments", http.StatusCreated, `{"id":6,"body":"hi"}`),
 			WantOut: []string{"Comment created: 6"},
 		},
 		{
 			Name:    "gist comment update [tc-009-1]",
 			Args:    []string{"gist", "comment", "update", "g3", "6", "--body", "edited"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodPatch, "/api/v5/gists/g3/comments/6", http.StatusOK, `{"id":6,"body":"edited"}`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodPatch, "/api/v5/gists/g3/comments/6", http.StatusOK, `{"id":6,"body":"edited"}`),
 			WantOut: []string{"Comment updated: 6"},
 		},
 		{
@@ -186,7 +186,7 @@ func TestGistExecutionContracts(t *testing.T) {
 		{
 			Name:    "gist comment delete [tc-009-1]",
 			Args:    []string{"gist", "comment", "delete", "g3", "6"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodDelete, "/api/v5/gists/g3/comments/6", http.StatusNoContent, ""),
+			Handler: cmdtest.StaticJSONHandler(http.MethodDelete, "/api/v5/gists/g3/comments/6", http.StatusNoContent, ""),
 			WantOut: []string{"Comment 6 deleted"},
 		},
 		{

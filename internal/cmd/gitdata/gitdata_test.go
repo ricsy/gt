@@ -33,13 +33,13 @@ func TestGitDataExecutionContracts(t *testing.T) {
 		{
 			Name:    "get blob [tc-009-1]",
 			Args:    []string{"gitdata", "blob", "abc123", "--repo", "gitee/demo"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/repos/gitee/demo/git/blobs/abc123", http.StatusOK, `{"sha":"abc123","size":5,"encoding":"utf-8","content":"hello"}`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/repos/gitee/demo/git/blobs/abc123", http.StatusOK, `{"sha":"abc123","size":5,"encoding":"utf-8","content":"hello"}`),
 			WantOut: []string{"SHA: abc123", "Size: 5", "Encoding: utf-8", "hello"},
 		},
 		{
 			Name: "get tree non-recursive [tc-009-1]",
 			Args: []string{"gitdata", "tree", "main", "--repo", "gitee/demo"},
-			Handler: func(req *http.Request) (*http.Response, error) {
+			Handler: func(t *testing.T, req *http.Request) (*http.Response, error) {
 				cmdtest.AssertRequest(t, req, http.MethodGet, "/api/v5/repos/gitee/demo/git/trees/main")
 				if req.URL.RawQuery != "" {
 					t.Fatalf("unexpected query: %s", req.URL.RawQuery)
@@ -51,13 +51,13 @@ func TestGitDataExecutionContracts(t *testing.T) {
 		{
 			Name:    "get tree recursive maps query [tc-009-3]",
 			Args:    []string{"gitdata", "tree", "main", "--repo", "gitee/demo", "--recursive"},
-			Handler: cmdtest.QueryJSONHandler(t, http.MethodGet, "/api/v5/repos/gitee/demo/git/trees/main", map[string]string{"recursive": "1"}, http.StatusOK, `{"sha":"main","tree":[{"type":"tree","sha":"222","path":"pkg"}]}`),
+			Handler: cmdtest.QueryJSONHandler(http.MethodGet, "/api/v5/repos/gitee/demo/git/trees/main", map[string]string{"recursive": "1"}, http.StatusOK, `{"sha":"main","tree":[{"type":"tree","sha":"222","path":"pkg"}]}`),
 			WantOut: []string{"tree\t222\tpkg"},
 		},
 		{
 			Name:    "get metrics [tc-009-1]",
 			Args:    []string{"gitdata", "metrics", "--repo", "gitee/demo"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/repos/gitee/demo/git/gitee_metrics", http.StatusOK, `{"total_score":95,"created_at":"2026-01-01","data":"quality=A"}`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/repos/gitee/demo/git/gitee_metrics", http.StatusOK, `{"total_score":95,"created_at":"2026-01-01","data":"quality=A"}`),
 			WantOut: []string{"Score: 95", "Created: 2026-01-01", "quality=A"},
 		},
 		{

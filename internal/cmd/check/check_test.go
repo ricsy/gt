@@ -37,7 +37,7 @@ func TestCheckExecutionContracts(t *testing.T) {
 		{
 			Name: "create check run [tc-008-1]",
 			Args: []string{"check", "create", "--owner", "gitee", "--repo", "demo", "--name", "ci", "--head_sha", "abc123", "--details_url", "https://example.com/ci", "--status", "in_progress", "--output_title", "Build", "--output_summary", "Running", "--output_text", "Logs"},
-			Handler: func(req *http.Request) (*http.Response, error) {
+			Handler: func(t *testing.T, req *http.Request) (*http.Response, error) {
 				cmdtest.AssertRequest(t, req, http.MethodPost, "/api/v5/repos/gitee/demo/check-runs")
 				payload := cmdtest.DecodeJSONBody(t, req)
 				if payload["name"] != "ci" || payload["head_sha"] != "abc123" || payload["output[title]"] != "Build" || payload["output[summary]"] != "Running" {
@@ -50,7 +50,7 @@ func TestCheckExecutionContracts(t *testing.T) {
 		{
 			Name:    "view check run with output [tc-008-1]",
 			Args:    []string{"check", "view", "101", "--owner", "gitee", "--repo", "demo"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/repos/gitee/demo/check-runs/101", http.StatusOK, `{"id":101,"name":"ci","status":"completed","conclusion":"success","head_sha":"abc123","output":{"title":"Build","summary":"All passed"}}`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/repos/gitee/demo/check-runs/101", http.StatusOK, `{"id":101,"name":"ci","status":"completed","conclusion":"success","head_sha":"abc123","output":{"title":"Build","summary":"All passed"}}`),
 			WantOut: []string{"#101 ci", "Status: completed | Conclusion: success", "Head SHA: abc123", "--- Output ---", "All passed"},
 		},
 		{
@@ -61,7 +61,7 @@ func TestCheckExecutionContracts(t *testing.T) {
 		{
 			Name: "update check run [tc-008-1]",
 			Args: []string{"check", "update", "101", "--owner", "gitee", "--repo", "demo", "--status", "completed", "--conclusion", "success", "--started_at", "2026-01-01T00:00:00Z", "--completed_at", "2026-01-01T00:01:00Z", "--output_title", "Done", "--output_summary", "Green"},
-			Handler: func(req *http.Request) (*http.Response, error) {
+			Handler: func(t *testing.T, req *http.Request) (*http.Response, error) {
 				cmdtest.AssertRequest(t, req, http.MethodPatch, "/api/v5/repos/gitee/demo/check-runs/101")
 				payload := cmdtest.DecodeJSONBody(t, req)
 				if payload["status"] != "completed" || payload["conclusion"] != "success" || payload["output[summary]"] != "Green" {
@@ -79,7 +79,7 @@ func TestCheckExecutionContracts(t *testing.T) {
 		{
 			Name:    "annotations list with pagination [tc-008-1]",
 			Args:    []string{"check", "annotations", "101", "--owner", "gitee", "--repo", "demo", "--page", "2", "--per-page", "10"},
-			Handler: cmdtest.QueryJSONHandler(t, http.MethodGet, "/api/v5/repos/gitee/demo/check-runs/101/annotations", map[string]string{"page": "2", "per_page": "10"}, http.StatusOK, `[{"path":"main.go","start_line":10,"end_line":12,"annotation_level":"warning","message":"unused var"}]`),
+			Handler: cmdtest.QueryJSONHandler(http.MethodGet, "/api/v5/repos/gitee/demo/check-runs/101/annotations", map[string]string{"page": "2", "per_page": "10"}, http.StatusOK, `[{"path":"main.go","start_line":10,"end_line":12,"annotation_level":"warning","message":"unused var"}]`),
 			WantOut: []string{"[warning] main.go:10-12 unused var"},
 		},
 		{
@@ -96,7 +96,7 @@ func TestCheckExecutionContracts(t *testing.T) {
 		{
 			Name:    "commits list check runs [tc-008-1]",
 			Args:    []string{"check", "commits", "abc123", "--owner", "gitee", "--repo", "demo", "--page", "1", "--per-page", "5"},
-			Handler: cmdtest.QueryJSONHandler(t, http.MethodGet, "/api/v5/repos/gitee/demo/commits/abc123/check-runs", map[string]string{"page": "1", "per_page": "5"}, http.StatusOK, `{"total_count":1,"check_runs":[{"id":101,"name":"ci","status":"completed","head_sha":"abc123"}]}`),
+			Handler: cmdtest.QueryJSONHandler(http.MethodGet, "/api/v5/repos/gitee/demo/commits/abc123/check-runs", map[string]string{"page": "1", "per_page": "5"}, http.StatusOK, `{"total_count":1,"check_runs":[{"id":101,"name":"ci","status":"completed","head_sha":"abc123"}]}`),
 			WantOut: []string{"#101 [completed] ci (abc123)"},
 		},
 		{

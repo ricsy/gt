@@ -22,6 +22,16 @@ func (f RoundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 	return f(req)
 }
 
+// ContractHandlerFunc 是带子测试上下文的 HTTP 桩处理函数，用于在 t.Run 子测试内安全执行断言。
+type ContractHandlerFunc func(t *testing.T, req *http.Request) (*http.Response, error)
+
+// Bind 将 ContractHandlerFunc 绑定到指定 *testing.T，适配 StubCommandHTTPClient 所需的 RoundTripFunc。
+func (f ContractHandlerFunc) Bind(t *testing.T) RoundTripFunc {
+	return func(req *http.Request) (*http.Response, error) {
+		return f(t, req)
+	}
+}
+
 // JSONResponse 构造标准 JSON HTTP 响应，简化 mock RoundTripper 编写。
 func JSONResponse(status int, body string) *http.Response {
 	return &http.Response{
@@ -129,18 +139,18 @@ func DecodeJSONBody(t *testing.T, req *http.Request) map[string]any {
 }
 
 // StaticJSONHandler 返回校验请求方法与路径后响应固定 JSON 的桩处理函数。
-func StaticJSONHandler(t *testing.T, wantMethod, wantPath string, status int, body string) RoundTripFunc {
-	t.Helper()
-	return func(req *http.Request) (*http.Response, error) {
+func StaticJSONHandler(wantMethod, wantPath string, status int, body string) ContractHandlerFunc {
+	return func(t *testing.T, req *http.Request) (*http.Response, error) {
+		t.Helper()
 		AssertRequest(t, req, wantMethod, wantPath)
 		return JSONResponse(status, body), nil
 	}
 }
 
 // QueryJSONHandler 返回校验方法、路径与查询参数后响应固定 JSON 的桩处理函数。
-func QueryJSONHandler(t *testing.T, wantMethod, wantPath string, wantQuery map[string]string, status int, body string) RoundTripFunc {
-	t.Helper()
-	return func(req *http.Request) (*http.Response, error) {
+func QueryJSONHandler(wantMethod, wantPath string, wantQuery map[string]string, status int, body string) ContractHandlerFunc {
+	return func(t *testing.T, req *http.Request) (*http.Response, error) {
+		t.Helper()
 		AssertRequest(t, req, wantMethod, wantPath)
 		AssertQuery(t, req, wantQuery)
 		return JSONResponse(status, body), nil
@@ -148,8 +158,8 @@ func QueryJSONHandler(t *testing.T, wantMethod, wantPath string, wantQuery map[s
 }
 
 // StatusJSONHandler 返回不校验路径、直接响应固定状态码与 JSON 的桩处理函数。
-func StatusJSONHandler(status int, body string) RoundTripFunc {
-	return func(_ *http.Request) (*http.Response, error) {
+func StatusJSONHandler(status int, body string) ContractHandlerFunc {
+	return func(_ *testing.T, _ *http.Request) (*http.Response, error) {
 		return JSONResponse(status, body), nil
 	}
 }

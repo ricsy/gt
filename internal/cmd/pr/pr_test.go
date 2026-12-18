@@ -179,7 +179,7 @@ func TestPRWorkflowContracts(t *testing.T) {
 		})
 
 		t.Run("view", func(t *testing.T) {
-			cmdtest.StubCommandHTTPClient(t, cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/repos/gitee/demo/pulls/12", http.StatusOK, `{"number":12,"title":"Fix bug","state":"open","html_url":"https://gitee.com/gitee/demo/pulls/12","body":"PR details","user":{"login":"alice"}}`))
+			cmdtest.StubCommandHTTPClient(t, cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/repos/gitee/demo/pulls/12", http.StatusOK, `{"number":12,"title":"Fix bug","state":"open","html_url":"https://gitee.com/gitee/demo/pulls/12","body":"PR details","user":{"login":"alice"}}`).Bind(t))
 
 			_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), prGroup)
 			stdout, _, err := cmdtest.ExecuteCommand(root, "pr", "view", "12", "--repo", "gitee/demo")
@@ -610,8 +610,8 @@ func TestPRWorkflowContracts(t *testing.T) {
 		if err != nil {
 			t.Fatalf("pr list --format toon error = %v (%s)", err, cmdtest.RenderCLIError(err))
 		}
-		if !strings.Contains(toonOut, "42") || !strings.Contains(toonOut, "null") {
-			t.Fatalf("expected aligned TOON output, got:\n%s", toonOut)
+		if !strings.Contains(toonOut, "items[2]{number,html_url}:") || !strings.Contains(toonOut, "42") || !strings.Contains(toonOut, "null") {
+			t.Fatalf("expected tabular TOON output with header items[2]{number,html_url}:, got:\n%s", toonOut)
 		}
 
 		// 分页边界零网络校验

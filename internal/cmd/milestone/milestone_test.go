@@ -80,7 +80,7 @@ func TestMilestoneExecutionContracts(t *testing.T) {
 		{
 			Name:    "list milestones [tc-008-1]",
 			Args:    []string{"milestone", "list", "--owner", "gitee", "--repo", "demo", "--state", "all", "--sort", "due_on", "--direction", "desc", "--page", "1", "--per-page", "10"},
-			Handler: cmdtest.QueryJSONHandler(t, http.MethodGet, "/api/v5/repos/gitee/demo/milestones", map[string]string{"state": "all", "sort": "due_on", "direction": "desc", "page": "1", "per_page": "10"}, http.StatusOK, `[{"number":1,"state":"open","title":"v1.0","due_on":"2026-12-31"}]`),
+			Handler: cmdtest.QueryJSONHandler(http.MethodGet, "/api/v5/repos/gitee/demo/milestones", map[string]string{"state": "all", "sort": "due_on", "direction": "desc", "page": "1", "per_page": "10"}, http.StatusOK, `[{"number":1,"state":"open","title":"v1.0","due_on":"2026-12-31"}]`),
 			WantOut: []string{"#1 [open] v1.0 (due: 2026-12-31)"},
 		},
 		{
@@ -92,7 +92,7 @@ func TestMilestoneExecutionContracts(t *testing.T) {
 		{
 			Name:    "view milestone with description [tc-008-1]",
 			Args:    []string{"milestone", "view", "1", "--owner", "gitee", "--repo", "demo"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/repos/gitee/demo/milestones/1", http.StatusOK, `{"number":1,"state":"open","title":"v1.0","due_on":"2026-12-31","open_issues":3,"closed_issues":7,"description":"First release"}`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/repos/gitee/demo/milestones/1", http.StatusOK, `{"number":1,"state":"open","title":"v1.0","due_on":"2026-12-31","open_issues":3,"closed_issues":7,"description":"First release"}`),
 			WantOut: []string{"#1 v1.0", "State: open | Due: 2026-12-31", "Open issues: 3 | Closed issues: 7", "--- Description ---", "First release"},
 		},
 		{
@@ -103,7 +103,7 @@ func TestMilestoneExecutionContracts(t *testing.T) {
 		{
 			Name: "create milestone [tc-008-1]",
 			Args: []string{"milestone", "create", "--owner", "gitee", "--repo", "demo", "--title", "v1.0", "--due_on", "2026-12-31", "--state", "open", "--description", "Desc"},
-			Handler: func(req *http.Request) (*http.Response, error) {
+			Handler: func(t *testing.T, req *http.Request) (*http.Response, error) {
 				cmdtest.AssertRequest(t, req, http.MethodPost, "/api/v5/repos/gitee/demo/milestones")
 				payload := cmdtest.DecodeJSONBody(t, req)
 				if payload["title"] != "v1.0" || payload["due_on"] != "2026-12-31" || payload["description"] != "Desc" {
@@ -116,9 +116,9 @@ func TestMilestoneExecutionContracts(t *testing.T) {
 		{
 			Name: "update milestone backfills missing title and due_on from current [tc-008-3]",
 			Args: []string{"milestone", "update", "2", "--owner", "gitee", "--repo", "demo", "--state", "closed", "--description", "Done"},
-			Handler: func() cmdtest.RoundTripFunc {
+			Handler: func() cmdtest.ContractHandlerFunc {
 				step := 0
-				return func(req *http.Request) (*http.Response, error) {
+				return func(t *testing.T, req *http.Request) (*http.Response, error) {
 					step++
 					switch step {
 					case 1:
@@ -147,7 +147,7 @@ func TestMilestoneExecutionContracts(t *testing.T) {
 		{
 			Name:    "delete milestone [tc-008-1]",
 			Args:    []string{"milestone", "delete", "2", "--owner", "gitee", "--repo", "demo"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodDelete, "/api/v5/repos/gitee/demo/milestones/2", http.StatusNoContent, ""),
+			Handler: cmdtest.StaticJSONHandler(http.MethodDelete, "/api/v5/repos/gitee/demo/milestones/2", http.StatusNoContent, ""),
 			WantOut: []string{"Milestone #2 deleted successfully"},
 		},
 		{

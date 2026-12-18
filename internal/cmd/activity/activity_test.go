@@ -193,25 +193,25 @@ func TestActivityExecutionContracts(t *testing.T) {
 		{
 			Name:    "events network for repo [tc-008-5]",
 			Args:    []string{"activity", "events", "--repo", "gitee/demo", "--network", "--per-page", "10"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/networks/gitee/demo/events", http.StatusOK, `[{"id":"11","type":"PushEvent","created_at":"2026-01-01"}]`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/networks/gitee/demo/events", http.StatusOK, `[{"id":"11","type":"PushEvent","created_at":"2026-01-01"}]`),
 			WantOut: []string{"11\tPushEvent\t2026-01-01"},
 		},
 		{
 			Name:    "events for org [tc-008-5]",
 			Args:    []string{"activity", "events", "--org", "gitee"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/orgs/gitee/events", http.StatusOK, `[{"id":"12","type":"CreateEvent","created_at":"2026-01-02"}]`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/orgs/gitee/events", http.StatusOK, `[{"id":"12","type":"CreateEvent","created_at":"2026-01-02"}]`),
 			WantOut: []string{"12\tCreateEvent\t2026-01-02"},
 		},
 		{
 			Name:    "events for user public [tc-008-5]",
 			Args:    []string{"activity", "events", "alice", "--public"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/users/alice/events/public", http.StatusOK, `[{"id":"13","type":"WatchEvent","created_at":"2026-01-03"}]`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/users/alice/events/public", http.StatusOK, `[{"id":"13","type":"WatchEvent","created_at":"2026-01-03"}]`),
 			WantOut: []string{"13\tWatchEvent\t2026-01-03"},
 		},
 		{
 			Name:    "events for user received [tc-008-5]",
 			Args:    []string{"activity", "events", "alice", "--received"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/users/alice/received_events", http.StatusOK, `[{"id":"14","type":"ForkEvent","created_at":"2026-01-04"}]`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/users/alice/received_events", http.StatusOK, `[{"id":"14","type":"ForkEvent","created_at":"2026-01-04"}]`),
 			WantOut: []string{"14\tForkEvent\t2026-01-04"},
 		},
 		{
@@ -222,19 +222,19 @@ func TestActivityExecutionContracts(t *testing.T) {
 		{
 			Name:    "watch repo [tc-008-5]",
 			Args:    []string{"activity", "watch", "repo", "--repo", "gitee/demo"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodPut, "/api/v5/user/subscriptions/gitee/demo", http.StatusNoContent, ""),
+			Handler: cmdtest.StaticJSONHandler(http.MethodPut, "/api/v5/user/subscriptions/gitee/demo", http.StatusNoContent, ""),
 			WantOut: []string{"Watching gitee/demo"},
 		},
 		{
 			Name:    "watch unwatch [tc-008-5]",
 			Args:    []string{"activity", "watch", "unwatch", "--repo", "gitee/demo"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodDelete, "/api/v5/user/subscriptions/gitee/demo", http.StatusNoContent, ""),
+			Handler: cmdtest.StaticJSONHandler(http.MethodDelete, "/api/v5/user/subscriptions/gitee/demo", http.StatusNoContent, ""),
 			WantOut: []string{"Unwatched gitee/demo"},
 		},
 		{
 			Name:    "subscribers list [tc-008-5]",
 			Args:    []string{"activity", "subscribers", "--repo", "gitee/demo", "--page", "1", "--per-page", "10"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/repos/gitee/demo/subscribers", http.StatusOK, `[{"login":"alice","name":"Alice"}]`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/repos/gitee/demo/subscribers", http.StatusOK, `[{"login":"alice","name":"Alice"}]`),
 			WantOut: []string{"alice\tAlice"},
 		},
 		{
@@ -642,8 +642,8 @@ func TestActivityWatchListAndEventsEnvelopes(t *testing.T) {
 		if err != nil {
 			t.Fatalf("watch list --format toon error = %v (%s)", err, cmdtest.RenderCLIError(err))
 		}
-		if !strings.Contains(toonOut, "gitee/one") || !strings.Contains(toonOut, "null") {
-			t.Fatalf("expected aligned TOON output, got:\n%s", toonOut)
+		if !strings.Contains(toonOut, "items[2]{full_name,description}:") || !strings.Contains(toonOut, "gitee/one") || !strings.Contains(toonOut, "null") {
+			t.Fatalf("expected tabular TOON output with header items[2]{full_name,description}:, got:\n%s", toonOut)
 		}
 
 		// 验证 activity events 在 text 模式下传 --fields id 仍输出完整行
@@ -675,6 +675,8 @@ func TestActivityWatchListAndEventsEnvelopes(t *testing.T) {
 			{args: []string{"activity", "watch", "list", "--per-page", "101"}, want: "--per-page must not exceed 100"},
 			{args: []string{"activity", "watch", "list", "alice", "--per-page", "101"}, want: "--per-page must not exceed 100"},
 			{args: []string{"activity", "watch", "list", "alice", "--prev-id", "-1"}, want: "--prev-id must be non-negative"},
+			{args: []string{"activity", "subscribers", "--repo", "gitee/demo", "--page", "-1"}, want: "--page must be non-negative"},
+			{args: []string{"activity", "subscribers", "--repo", "gitee/demo", "--per-page", "101"}, want: "--per-page must not exceed 100"},
 		} {
 			_, rootBad := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), watchGroups(t)...)
 			_, _, err := cmdtest.ExecuteCommand(rootBad, tc.args...)
@@ -684,6 +686,23 @@ func TestActivityWatchListAndEventsEnvelopes(t *testing.T) {
 		}
 		if called {
 			t.Fatal("pagination validation errors must not issue HTTP calls")
+		}
+	})
+
+	t.Run("subscribers empty JSON outputs empty array", func(t *testing.T) {
+		for _, rawBody := range []string{`[]`, `null`} {
+			cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+				cmdtest.AssertRequest(t, req, http.MethodGet, "/api/v5/repos/gitee/demo/subscribers")
+				return cmdtest.JSONResponse(http.StatusOK, rawBody), nil
+			})
+			_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), watchGroups(t)...)
+			stdout, _, err := cmdtest.ExecuteCommand(root, "activity", "subscribers", "--repo", "gitee/demo", "--json")
+			if err != nil {
+				t.Fatalf("subscribers --json (%s) error = %v (%s)", rawBody, err, cmdtest.RenderCLIError(err))
+			}
+			if strings.TrimSpace(stdout) != `[]` {
+				t.Fatalf("subscribers --json (%s) stdout = %q, want []", rawBody, stdout)
+			}
 		}
 	})
 }

@@ -81,13 +81,13 @@ func TestWebhookExecutionContracts(t *testing.T) {
 		{
 			Name:    "list webhooks [tc-008-1]",
 			Args:    []string{"webhook", "list", "--repo", "gitee/demo", "--page", "1", "--per-page", "10"},
-			Handler: cmdtest.QueryJSONHandler(t, http.MethodGet, "/api/v5/repos/gitee/demo/hooks", map[string]string{"page": "1", "per_page": "10"}, http.StatusOK, `[{"id":7,"url":"https://example.com/hook","title":"CI Hook"}]`),
+			Handler: cmdtest.QueryJSONHandler(http.MethodGet, "/api/v5/repos/gitee/demo/hooks", map[string]string{"page": "1", "per_page": "10"}, http.StatusOK, `[{"id":7,"url":"https://example.com/hook","title":"CI Hook"}]`),
 			WantOut: []string{"7 - https://example.com/hook (CI Hook)"},
 		},
 		{
 			Name:    "view webhook [tc-008-1]",
 			Args:    []string{"webhook", "view", "7", "--repo", "gitee/demo"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/repos/gitee/demo/hooks/7", http.StatusOK, `{"id":7,"url":"https://example.com/hook","title":"CI Hook"}`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/repos/gitee/demo/hooks/7", http.StatusOK, `{"id":7,"url":"https://example.com/hook","title":"CI Hook"}`),
 			WantOut: []string{"ID: 7", "URL: https://example.com/hook", "Title: CI Hook"},
 		},
 		{
@@ -98,7 +98,7 @@ func TestWebhookExecutionContracts(t *testing.T) {
 		{
 			Name: "create webhook [tc-008-1]",
 			Args: []string{"webhook", "create", "--repo", "gitee/demo", "--url", "https://example.com/hook", "--title", "CI", "--encryption-type", "1", "--password", "secret", "--push-events", "--issues-events"},
-			Handler: func(req *http.Request) (*http.Response, error) {
+			Handler: func(t *testing.T, req *http.Request) (*http.Response, error) {
 				cmdtest.AssertRequest(t, req, http.MethodPost, "/api/v5/repos/gitee/demo/hooks")
 				payload := cmdtest.DecodeJSONBody(t, req)
 				if payload["url"] != "https://example.com/hook" || payload["title"] != "CI" || payload["push_events"] != true || payload["issues_events"] != true {
@@ -111,7 +111,7 @@ func TestWebhookExecutionContracts(t *testing.T) {
 		{
 			Name: "update webhook [tc-008-1]",
 			Args: []string{"webhook", "update", "8", "--repo", "gitee/demo", "--url", "https://example.com/v2", "--title", "CI2", "--tag-push-events", "--note-events", "--merge-requests-events"},
-			Handler: func(req *http.Request) (*http.Response, error) {
+			Handler: func(t *testing.T, req *http.Request) (*http.Response, error) {
 				cmdtest.AssertRequest(t, req, http.MethodPatch, "/api/v5/repos/gitee/demo/hooks/8")
 				payload := cmdtest.DecodeJSONBody(t, req)
 				if payload["url"] != "https://example.com/v2" || payload["merge_requests_events"] != true {
@@ -129,13 +129,13 @@ func TestWebhookExecutionContracts(t *testing.T) {
 		{
 			Name:    "delete webhook [tc-008-1]",
 			Args:    []string{"webhook", "delete", "8", "--repo", "gitee/demo"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodDelete, "/api/v5/repos/gitee/demo/hooks/8", http.StatusNoContent, ""),
+			Handler: cmdtest.StaticJSONHandler(http.MethodDelete, "/api/v5/repos/gitee/demo/hooks/8", http.StatusNoContent, ""),
 			WantOut: []string{"Deleted webhook: 8"},
 		},
 		{
 			Name:    "test webhook [tc-008-1]",
 			Args:    []string{"webhook", "test", "8", "--repo", "gitee/demo"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodPost, "/api/v5/repos/gitee/demo/hooks/8/tests", http.StatusNoContent, ""),
+			Handler: cmdtest.StaticJSONHandler(http.MethodPost, "/api/v5/repos/gitee/demo/hooks/8/tests", http.StatusNoContent, ""),
 			WantOut: []string{"Test webhook: 8"},
 		},
 		{

@@ -39,7 +39,7 @@ func TestRepoStatsExecutionContracts(t *testing.T) {
 		{
 			Name: "traffic data [tc-009-1]",
 			Args: []string{"repostats", "traffic", "--owner", "gitee", "--repo", "demo", "--start-day", "2026-01-01", "--end-day", "2026-01-07"},
-			Handler: func(req *http.Request) (*http.Response, error) {
+			Handler: func(t *testing.T, req *http.Request) (*http.Response, error) {
 				cmdtest.AssertRequest(t, req, http.MethodPost, "/api/v5/repos/gitee/demo/traffic-data")
 				payload := cmdtest.DecodeJSONBody(t, req)
 				if payload["start_day"] != "2026-01-01" || payload["end_day"] != "2026-01-07" {
@@ -52,7 +52,7 @@ func TestRepoStatsExecutionContracts(t *testing.T) {
 		{
 			Name:    "languages map [tc-009-1]",
 			Args:    []string{"repostats", "languages", "--owner", "gitee", "--repo", "demo"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/repos/gitee/demo/languages", http.StatusOK, `{"languages":{"Go":1234}}`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/repos/gitee/demo/languages", http.StatusOK, `{"languages":{"Go":1234}}`),
 			WantOut: []string{"Languages for gitee/demo", "Go: 1234 bytes"},
 		},
 		{
@@ -64,7 +64,7 @@ func TestRepoStatsExecutionContracts(t *testing.T) {
 		{
 			Name:    "contributors list [tc-009-1]",
 			Args:    []string{"repostats", "contributors", "--owner", "gitee", "--repo", "demo"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/repos/gitee/demo/contributors", http.StatusOK, `[{"name":"alice","email":"alice@example.com","contributions":12}]`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/repos/gitee/demo/contributors", http.StatusOK, `[{"name":"alice","email":"alice@example.com","contributions":12}]`),
 			WantOut: []string{"Contributors for gitee/demo", "alice (alice@example.com): 12 contributions"},
 		},
 		{

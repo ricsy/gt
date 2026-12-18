@@ -96,7 +96,7 @@ func AssertContainsAll(t *testing.T, output string, substrings ...string) {
 type ExecutionContractCase struct {
 	Name        string
 	Args        []string
-	Handler     RoundTripFunc
+	Handler     ContractHandlerFunc
 	WantOut     []string
 	WantErrText string
 }
@@ -112,7 +112,7 @@ func RunExecutionContracts(t *testing.T, declarations []surface.Declaration, gro
 				if tc.Handler == nil {
 					t.Fatalf("unexpected HTTP call: %s %s", req.Method, req.URL.Path)
 				}
-				return tc.Handler(req)
+				return tc.Handler(t, req)
 			})
 			_, root := BuildTestSurfaceRoot(t, declarations, groups...)
 			stdout, _, err := ExecuteCommand(root, tc.Args...)

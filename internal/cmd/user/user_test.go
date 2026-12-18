@@ -52,19 +52,19 @@ func TestUserExecutionContracts(t *testing.T) {
 		{
 			Name:    "user me [tc-009-1]",
 			Args:    []string{"user", "me"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/user", http.StatusOK, `{"login":"alice","name":"Alice","email":"alice@example.com","html_url":"https://gitee.com/alice"}`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/user", http.StatusOK, `{"login":"alice","name":"Alice","email":"alice@example.com","html_url":"https://gitee.com/alice"}`),
 			WantOut: []string{"alice (Alice)", "Email: alice@example.com", "URL: https://gitee.com/alice"},
 		},
 		{
 			Name:    "user view [tc-009-1]",
 			Args:    []string{"user", "view", "alice"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/users/alice", http.StatusOK, `{"login":"alice","name":"Alice"}`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/users/alice", http.StatusOK, `{"login":"alice","name":"Alice"}`),
 			WantOut: []string{"alice (Alice)"},
 		},
 		{
 			Name: "user update [tc-009-1]",
 			Args: []string{"user", "update", "--name", "Alice2", "--blog", "https://a.dev", "--weibo", "wb", "--bio", "dev"},
-			Handler: func(req *http.Request) (*http.Response, error) {
+			Handler: func(t *testing.T, req *http.Request) (*http.Response, error) {
 				cmdtest.AssertRequest(t, req, http.MethodPatch, "/api/v5/user")
 				payload := cmdtest.DecodeJSONBody(t, req)
 				if payload["name"] != "Alice2" || payload["blog"] != "https://a.dev" || payload["weibo"] != "wb" || payload["bio"] != "dev" {
@@ -77,55 +77,55 @@ func TestUserExecutionContracts(t *testing.T) {
 		{
 			Name:    "user followers self [tc-009-1]",
 			Args:    []string{"user", "followers", "--page", "1", "--per-page", "10"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/user/followers", http.StatusOK, `[{"login":"bob","name":"Bob"}]`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/user/followers", http.StatusOK, `[{"login":"bob","name":"Bob"}]`),
 			WantOut: []string{"bob\tBob"},
 		},
 		{
 			Name:    "user followers by username [tc-009-1]",
 			Args:    []string{"user", "followers", "alice"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/users/alice/followers", http.StatusOK, `[{"login":"bob","name":"Bob"}]`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/users/alice/followers", http.StatusOK, `[{"login":"bob","name":"Bob"}]`),
 			WantOut: []string{"bob\tBob"},
 		},
 		{
 			Name:    "user following self [tc-009-1]",
 			Args:    []string{"user", "following"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/user/following", http.StatusOK, `[{"login":"bob","name":"Bob"}]`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/user/following", http.StatusOK, `[{"login":"bob","name":"Bob"}]`),
 			WantOut: []string{"bob\tBob"},
 		},
 		{
 			Name:    "user following by username [tc-009-1]",
 			Args:    []string{"user", "following", "alice"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/users/alice/following", http.StatusOK, `[{"login":"bob","name":"Bob"}]`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/users/alice/following", http.StatusOK, `[{"login":"bob","name":"Bob"}]`),
 			WantOut: []string{"bob\tBob"},
 		},
 		{
 			Name:    "user follow [tc-009-1]",
 			Args:    []string{"user", "follow", "bob"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodPut, "/api/v5/user/following/bob", http.StatusNoContent, ""),
+			Handler: cmdtest.StaticJSONHandler(http.MethodPut, "/api/v5/user/following/bob", http.StatusNoContent, ""),
 			WantOut: []string{"Followed bob"},
 		},
 		{
 			Name:    "user unfollow [tc-009-1]",
 			Args:    []string{"user", "unfollow", "bob"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodDelete, "/api/v5/user/following/bob", http.StatusNoContent, ""),
+			Handler: cmdtest.StaticJSONHandler(http.MethodDelete, "/api/v5/user/following/bob", http.StatusNoContent, ""),
 			WantOut: []string{"Unfollowed bob"},
 		},
 		{
 			Name:    "user key list self [tc-009-1]",
 			Args:    []string{"user", "key", "list"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/user/keys", http.StatusOK, `[{"id":1,"key":"ssh-ed25519 AAA","title":"laptop"}]`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/user/keys", http.StatusOK, `[{"id":1,"key":"ssh-ed25519 AAA","title":"laptop"}]`),
 			WantOut: []string{"1\tssh-ed25519 AAA"},
 		},
 		{
 			Name:    "user key list by username [tc-009-1]",
 			Args:    []string{"user", "key", "list", "alice"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/users/alice/keys", http.StatusOK, `[{"id":2,"key":"ssh-rsa BBB"}]`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/users/alice/keys", http.StatusOK, `[{"id":2,"key":"ssh-rsa BBB"}]`),
 			WantOut: []string{"2\tssh-rsa BBB"},
 		},
 		{
 			Name:    "user key view [tc-009-1]",
 			Args:    []string{"user", "key", "view", "1"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodGet, "/api/v5/user/keys/1", http.StatusOK, `{"id":1,"title":"laptop","key":"ssh-ed25519 AAA"}`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodGet, "/api/v5/user/keys/1", http.StatusOK, `{"id":1,"title":"laptop","key":"ssh-ed25519 AAA"}`),
 			WantOut: []string{"1\tlaptop", "ssh-ed25519 AAA"},
 		},
 		{
@@ -136,13 +136,13 @@ func TestUserExecutionContracts(t *testing.T) {
 		{
 			Name:    "user key create [tc-009-1]",
 			Args:    []string{"user", "key", "create", "--title", "laptop", "--key", "ssh-ed25519 AAA"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodPost, "/api/v5/user/keys", http.StatusCreated, `{"id":3,"title":"laptop"}`),
+			Handler: cmdtest.StaticJSONHandler(http.MethodPost, "/api/v5/user/keys", http.StatusCreated, `{"id":3,"title":"laptop"}`),
 			WantOut: []string{"Created SSH key: 3 laptop"},
 		},
 		{
 			Name:    "user key delete [tc-009-1]",
 			Args:    []string{"user", "key", "delete", "3"},
-			Handler: cmdtest.StaticJSONHandler(t, http.MethodDelete, "/api/v5/user/keys/3", http.StatusNoContent, ""),
+			Handler: cmdtest.StaticJSONHandler(http.MethodDelete, "/api/v5/user/keys/3", http.StatusNoContent, ""),
 			WantOut: []string{"Deleted SSH key: 3"},
 		},
 		{
@@ -153,13 +153,13 @@ func TestUserExecutionContracts(t *testing.T) {
 		{
 			Name:    "user namespace list [tc-009-1]",
 			Args:    []string{"user", "namespace", "list", "--mode", "project", "--page", "1", "--per-page", "10"},
-			Handler: cmdtest.QueryJSONHandler(t, http.MethodGet, "/api/v5/user/namespaces", map[string]string{"mode": "project", "page": "1", "per_page": "10"}, http.StatusOK, `[{"path":"gitee","name":"Gitee"}]`),
+			Handler: cmdtest.QueryJSONHandler(http.MethodGet, "/api/v5/user/namespaces", map[string]string{"mode": "project", "page": "1", "per_page": "10"}, http.StatusOK, `[{"path":"gitee","name":"Gitee"}]`),
 			WantOut: []string{"gitee\tGitee"},
 		},
 		{
 			Name:    "user namespace view [tc-009-1]",
 			Args:    []string{"user", "namespace", "view", "--path", "gitee"},
-			Handler: cmdtest.QueryJSONHandler(t, http.MethodGet, "/api/v5/user/namespace", map[string]string{"path": "gitee"}, http.StatusOK, `{"path":"gitee","name":"Gitee","html_url":"https://gitee.com/gitee"}`),
+			Handler: cmdtest.QueryJSONHandler(http.MethodGet, "/api/v5/user/namespace", map[string]string{"path": "gitee"}, http.StatusOK, `{"path":"gitee","name":"Gitee","html_url":"https://gitee.com/gitee"}`),
 			WantOut: []string{"gitee\tGitee", "URL: https://gitee.com/gitee"},
 		},
 		{

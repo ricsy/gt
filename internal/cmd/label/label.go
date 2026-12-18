@@ -1,6 +1,7 @@
 package label
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
@@ -12,8 +13,9 @@ import (
 )
 
 type labelRepoInput struct {
-	Owner string `json:"owner"`
-	Repo  string `json:"repo"`
+	Owner  string `json:"owner"`
+	Repo   string `json:"repo"`
+	Fields string `json:"fields,omitempty"`
 }
 
 type labelNameInput struct {
@@ -38,11 +40,26 @@ type labelUpdateInput struct {
 }
 
 type labelListOutput struct {
-	Labels []api.Label `json:"labels"`
+	Labels    []api.Label `json:"labels"`
+	projected any
+}
+
+func (o labelListOutput) MarshalJSON() ([]byte, error) {
+	if o.projected != nil {
+		return json.Marshal(o.projected)
+	}
+	labels := o.Labels
+	if labels == nil {
+		labels = []api.Label{}
+	}
+	return json.Marshal(struct {
+		Labels []api.Label `json:"labels"`
+	}{Labels: labels})
 }
 
 type enterpriseLabelListInput struct {
 	Enterprise string `json:"enterprise"`
+	Fields     string `json:"fields,omitempty"`
 }
 
 type enterpriseLabelViewInput struct {
@@ -69,6 +86,32 @@ func labelEnterpriseOption() surface.CLIOption {
 		Kind:        surface.CLIValueString,
 		Required:    true,
 	}
+}
+
+func validateLabelFields(fields string) error {
+	if fields == "" {
+		return nil
+	}
+	_, err := surfacecli.ParseFields(fields)
+	return err
+}
+
+func buildLabelListOutput(labels []api.Label, fields string) (labelListOutput, error) {
+	out := labelListOutput{Labels: labels}
+	if fields != "" {
+		items := labels
+		if items == nil {
+			items = []api.Label{}
+		}
+		projected, err := surfacecli.ProjectFields(items, fields)
+		if err != nil {
+			return labelListOutput{}, err
+		}
+		out.projected = struct {
+			Labels any `json:"labels"`
+		}{Labels: projected}
+	}
+	return out, nil
 }
 
 func splitLabelNames(raw []string) []string {
@@ -128,27 +171,32 @@ func SurfaceDeclarations() []surface.Declaration {
 }
 
 func labelListDeclaration() surface.Declaration {
+	options := append(surfacecli.OwnerRepoOptions(), surfacecli.FieldsOption())
 	return surfacecli.DefineReadCommand(surfacecli.ReadSpec[labelRepoInput, labelListOutput]{
 		ID:      "label.list",
 		Summary: "List repository labels",
 		Path:    []string{"label", "list"},
-		Options: surfacecli.OwnerRepoOptions(),
+		Options: options,
 		Decode: func(values surface.CLIValues) (labelRepoInput, error) {
 			return labelRepoInput{
-				Owner: surfacecli.StringOption(values.Options, "owner"),
-				Repo:  surfacecli.StringOption(values.Options, "repo"),
+				Owner:  surfacecli.StringOption(values.Options, "owner"),
+				Repo:   surfacecli.StringOption(values.Options, "repo"),
+				Fields: strings.TrimSpace(surfacecli.StringOption(values.Options, "fields")),
 			}, nil
 		},
+		Validate: func(input labelRepoInput) error {
+			return validateLabelFields(input.Fields)
+		},
 		Handler: func(input labelRepoInput, execCtx surface.ExecutionContext) (labelListOutput, error) {
-			client, err := cmdruntime.GetClient(execCtx.ContextOrBackground())
+			owner, repo, client, err := cmdruntime.ResolveOwnerRepoClient(execCtx.ContextOrBackground(), input.Owner, input.Repo)
 			if err != nil {
 				return labelListOutput{}, err
 			}
-			labels, err := client.ListLabels(input.Owner, input.Repo)
+			labels, err := client.ListLabels(owner, repo)
 			if err != nil {
 				return labelListOutput{}, fmt.Errorf("failed to list labels: %w", err)
 			}
-			return labelListOutput{Labels: labels}, nil
+			return buildLabelListOutput(labels, input.Fields)
 		},
 		RenderText: func(output labelListOutput, context surface.CLITextContext) error {
 			return renderLabelList(context.Writer, output.Labels, "No labels found")
@@ -173,11 +221,11 @@ func labelViewDeclaration() surface.Declaration {
 			}, nil
 		},
 		Handler: func(input labelNameInput, execCtx surface.ExecutionContext) (*api.Label, error) {
-			client, err := cmdruntime.GetClient(execCtx.ContextOrBackground())
+			owner, repo, client, err := cmdruntime.ResolveOwnerRepoClient(execCtx.ContextOrBackground(), input.Owner, input.Repo)
 			if err != nil {
 				return nil, err
 			}
-			label, err := client.GetLabel(input.Owner, input.Repo, input.Name)
+			label, err := client.GetLabel(owner, repo, input.Name)
 			if err != nil {
 				return nil, fmt.Errorf("failed to get label: %w", err)
 			}
@@ -207,15 +255,18 @@ func labelCreateDeclaration() surface.Declaration {
 				Color: surfacecli.StringOption(values.Options, "color"),
 			}, nil
 		},
+		Validate: func(input labelCreateInput) error {
+			return cmdruntime.ValidateExplicitOwnerRepo(input.Owner, input.Repo)
+		},
 		PlanSummary: func(input labelCreateInput) string {
-			return fmt.Sprintf("Create label %s in %s/%s", input.Name, input.Owner, input.Repo)
+			return fmt.Sprintf("Create label %s in %s", input.Name, cmdruntime.FormatRepoTarget(input.Owner, input.Repo))
 		},
 		Execute: func(input labelCreateInput, execCtx surface.ExecutionContext) (*api.Label, error) {
-			client, err := cmdruntime.GetClient(execCtx.ContextOrBackground())
+			owner, repo, client, err := cmdruntime.ResolveOwnerRepoClient(execCtx.ContextOrBackground(), input.Owner, input.Repo)
 			if err != nil {
 				return nil, err
 			}
-			label, err := client.CreateLabel(input.Owner, input.Repo, api.CreateLabelOptions{
+			label, err := client.CreateLabel(owner, repo, api.CreateLabelOptions{
 				Name:  input.Name,
 				Color: input.Color,
 			})
@@ -256,15 +307,18 @@ func labelUpdateDeclaration() surface.Declaration {
 				NewColor: surfacecli.StringOption(values.Options, "new-color"),
 			}, nil
 		},
+		Validate: func(input labelUpdateInput) error {
+			return cmdruntime.ValidateExplicitOwnerRepo(input.Owner, input.Repo)
+		},
 		PlanSummary: func(input labelUpdateInput) string {
-			return fmt.Sprintf("Update label %s in %s/%s", input.Name, input.Owner, input.Repo)
+			return fmt.Sprintf("Update label %s in %s", input.Name, cmdruntime.FormatRepoTarget(input.Owner, input.Repo))
 		},
 		Execute: func(input labelUpdateInput, execCtx surface.ExecutionContext) (*api.Label, error) {
-			client, err := cmdruntime.GetClient(execCtx.ContextOrBackground())
+			owner, repo, client, err := cmdruntime.ResolveOwnerRepoClient(execCtx.ContextOrBackground(), input.Owner, input.Repo)
 			if err != nil {
 				return nil, err
 			}
-			label, err := client.UpdateLabel(input.Owner, input.Repo, input.Name, api.UpdateLabelOptions{
+			label, err := client.UpdateLabel(owner, repo, input.Name, api.UpdateLabelOptions{
 				Name:  input.NewName,
 				Color: input.NewColor,
 			})
@@ -299,15 +353,18 @@ func labelDeleteDeclaration() surface.Declaration {
 				Name:  surfacecli.Argument(values, "name"),
 			}, nil
 		},
+		Validate: func(input labelNameInput) error {
+			return cmdruntime.ValidateExplicitOwnerRepo(input.Owner, input.Repo)
+		},
 		PlanSummary: func(input labelNameInput) string {
-			return fmt.Sprintf("Delete label %s from %s/%s", input.Name, input.Owner, input.Repo)
+			return fmt.Sprintf("Delete label %s from %s", input.Name, cmdruntime.FormatRepoTarget(input.Owner, input.Repo))
 		},
 		Execute: func(input labelNameInput, execCtx surface.ExecutionContext) (surfacecli.ActionResult, error) {
-			client, err := cmdruntime.GetClient(execCtx.ContextOrBackground())
+			owner, repo, client, err := cmdruntime.ResolveOwnerRepoClient(execCtx.ContextOrBackground(), input.Owner, input.Repo)
 			if err != nil {
 				return surfacecli.ActionResult{}, err
 			}
-			if err := client.DeleteLabel(input.Owner, input.Repo, input.Name); err != nil {
+			if err := client.DeleteLabel(owner, repo, input.Name); err != nil {
 				return surfacecli.ActionResult{}, fmt.Errorf("failed to delete label: %w", err)
 			}
 			return surfacecli.ActionResult{
@@ -324,11 +381,15 @@ func enterpriseLabelListDeclaration() surface.Declaration {
 		ID:      "label.enterprise.list",
 		Summary: "List enterprise labels",
 		Path:    []string{"label", "enterprise", "list"},
-		Options: []surface.CLIOption{labelEnterpriseOption()},
+		Options: []surface.CLIOption{labelEnterpriseOption(), surfacecli.FieldsOption()},
 		Decode: func(values surface.CLIValues) (enterpriseLabelListInput, error) {
 			return enterpriseLabelListInput{
 				Enterprise: surfacecli.StringOption(values.Options, "enterprise"),
+				Fields:     strings.TrimSpace(surfacecli.StringOption(values.Options, "fields")),
 			}, nil
+		},
+		Validate: func(input enterpriseLabelListInput) error {
+			return validateLabelFields(input.Fields)
 		},
 		Handler: func(input enterpriseLabelListInput, execCtx surface.ExecutionContext) (labelListOutput, error) {
 			client, err := cmdruntime.GetClient(execCtx.ContextOrBackground())
@@ -339,7 +400,7 @@ func enterpriseLabelListDeclaration() surface.Declaration {
 			if err != nil {
 				return labelListOutput{}, fmt.Errorf("failed to list enterprise labels: %w", err)
 			}
-			return labelListOutput{Labels: labels}, nil
+			return buildLabelListOutput(labels, input.Fields)
 		},
 		RenderText: func(output labelListOutput, context surface.CLITextContext) error {
 			return renderLabelList(context.Writer, output.Labels, "No enterprise labels found")

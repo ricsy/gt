@@ -1,7 +1,9 @@
 package repostats
 
 import (
+	"encoding/json"
 	"fmt"
+	"strings"
 
 	surface "github.com/ricsy/command-surface-go"
 	"github.com/ricsy/gt/internal/cmdruntime"
@@ -22,6 +24,12 @@ type ownerRepoInput struct {
 	Repo  string `json:"repo"`
 }
 
+type contributorsInput struct {
+	Owner  string `json:"owner"`
+	Repo   string `json:"repo"`
+	Fields string `json:"fields,omitempty"`
+}
+
 type trafficResult struct {
 	Owner   string                `json:"owner"`
 	Repo    string                `json:"repo"`
@@ -38,6 +46,26 @@ type contributorsResult struct {
 	Owner        string                 `json:"owner"`
 	Repo         string                 `json:"repo"`
 	Contributors []response.Contributor `json:"contributors"`
+	projected    any
+}
+
+func (r contributorsResult) MarshalJSON() ([]byte, error) {
+	if r.projected != nil {
+		return json.Marshal(r.projected)
+	}
+	contributors := r.Contributors
+	if contributors == nil {
+		contributors = []response.Contributor{}
+	}
+	return json.Marshal(struct {
+		Owner        string                 `json:"owner"`
+		Repo         string                 `json:"repo"`
+		Contributors []response.Contributor `json:"contributors"`
+	}{
+		Owner:        r.Owner,
+		Repo:         r.Repo,
+		Contributors: contributors,
+	})
 }
 
 func decodeOwnerRepoInput(values surface.CLIValues) (ownerRepoInput, error) {
@@ -67,11 +95,11 @@ func SurfaceDeclarations() []surface.Declaration {
 				}, nil
 			},
 			Handler: func(input trafficInput, execCtx surface.ExecutionContext) (trafficResult, error) {
-				client, err := cmdruntime.GetClient(execCtx.ContextOrBackground())
+				owner, repo, client, err := cmdruntime.ResolveOwnerRepoClient(execCtx.ContextOrBackground(), input.Owner, input.Repo)
 				if err != nil {
 					return trafficResult{}, err
 				}
-				traffic, err := client.GetTrafficData(input.Owner, input.Repo, api.GetTrafficDataOptions{
+				traffic, err := client.GetTrafficData(owner, repo, api.GetTrafficDataOptions{
 					StartDay: input.StartDay,
 					EndDay:   input.EndDay,
 				})
@@ -79,8 +107,8 @@ func SurfaceDeclarations() []surface.Declaration {
 					return trafficResult{}, fmt.Errorf("failed to get traffic data: %w", err)
 				}
 				return trafficResult{
-					Owner:   input.Owner,
-					Repo:    input.Repo,
+					Owner:   owner,
+					Repo:    repo,
 					Traffic: traffic,
 				}, nil
 			},
@@ -105,17 +133,17 @@ func SurfaceDeclarations() []surface.Declaration {
 			Options: surfacecli.OwnerRepoOptions(),
 			Decode:  decodeOwnerRepoInput,
 			Handler: func(input ownerRepoInput, execCtx surface.ExecutionContext) (languagesResult, error) {
-				client, err := cmdruntime.GetClient(execCtx.ContextOrBackground())
+				owner, repo, client, err := cmdruntime.ResolveOwnerRepoClient(execCtx.ContextOrBackground(), input.Owner, input.Repo)
 				if err != nil {
 					return languagesResult{}, err
 				}
-				languages, err := client.GetRepoLanguages(input.Owner, input.Repo)
+				languages, err := client.GetRepoLanguages(owner, repo)
 				if err != nil {
 					return languagesResult{}, fmt.Errorf("failed to get languages: %w", err)
 				}
 				return languagesResult{
-					Owner:     input.Owner,
-					Repo:      input.Repo,
+					Owner:     owner,
+					Repo:      repo,
 					Languages: languages,
 				}, nil
 			},
@@ -129,26 +157,59 @@ func SurfaceDeclarations() []surface.Declaration {
 				return nil
 			},
 		}),
-		surfacecli.DefineReadCommand(surfacecli.ReadSpec[ownerRepoInput, contributorsResult]{
+		surfacecli.DefineReadCommand(surfacecli.ReadSpec[contributorsInput, contributorsResult]{
 			ID:      "repostats.contributors",
 			Summary: "Get repository contributors",
 			Path:    []string{"repostats", "contributors"},
-			Options: surfacecli.OwnerRepoOptions(),
-			Decode:  decodeOwnerRepoInput,
-			Handler: func(input ownerRepoInput, execCtx surface.ExecutionContext) (contributorsResult, error) {
-				client, err := cmdruntime.GetClient(execCtx.ContextOrBackground())
+			Options: append(surfacecli.OwnerRepoOptions(), surfacecli.FieldsOption()),
+			Decode: func(values surface.CLIValues) (contributorsInput, error) {
+				return contributorsInput{
+					Owner:  surfacecli.StringOption(values.Options, "owner"),
+					Repo:   surfacecli.StringOption(values.Options, "repo"),
+					Fields: strings.TrimSpace(surfacecli.StringOption(values.Options, "fields")),
+				}, nil
+			},
+			Validate: func(input contributorsInput) error {
+				if input.Fields == "" {
+					return nil
+				}
+				_, err := surfacecli.ParseFields(input.Fields)
+				return err
+			},
+			Handler: func(input contributorsInput, execCtx surface.ExecutionContext) (contributorsResult, error) {
+				owner, repo, client, err := cmdruntime.ResolveOwnerRepoClient(execCtx.ContextOrBackground(), input.Owner, input.Repo)
 				if err != nil {
 					return contributorsResult{}, err
 				}
-				contributors, err := client.GetRepoContributors(input.Owner, input.Repo)
+				contributors, err := client.GetRepoContributors(owner, repo)
 				if err != nil {
 					return contributorsResult{}, fmt.Errorf("failed to get contributors: %w", err)
 				}
-				return contributorsResult{
-					Owner:        input.Owner,
-					Repo:         input.Repo,
+				res := contributorsResult{
+					Owner:        owner,
+					Repo:         repo,
 					Contributors: contributors,
-				}, nil
+				}
+				if input.Fields != "" {
+					items := contributors
+					if items == nil {
+						items = []response.Contributor{}
+					}
+					projected, err := surfacecli.ProjectFields(items, input.Fields)
+					if err != nil {
+						return contributorsResult{}, err
+					}
+					res.projected = struct {
+						Owner        string `json:"owner"`
+						Repo         string `json:"repo"`
+						Contributors any    `json:"contributors"`
+					}{
+						Owner:        owner,
+						Repo:         repo,
+						Contributors: projected,
+					}
+				}
+				return res, nil
 			},
 			RenderText: func(res contributorsResult, context surface.CLITextContext) error {
 				if len(res.Contributors) == 0 {

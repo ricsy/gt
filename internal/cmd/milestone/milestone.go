@@ -1,8 +1,10 @@
 package milestone
 
 import (
+	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 
 	surface "github.com/ricsy/command-surface-go"
 	"github.com/ricsy/gt/internal/cmdruntime"
@@ -18,10 +20,25 @@ type milestoneListInput struct {
 	Direction string `json:"direction,omitempty"`
 	Page      int    `json:"page,omitempty"`
 	PerPage   int    `json:"per_page,omitempty"`
+	Fields    string `json:"fields,omitempty"`
 }
 
 type milestoneListOutput struct {
 	Milestones []api.Milestone `json:"milestones"`
+	projected  any
+}
+
+func (o milestoneListOutput) MarshalJSON() ([]byte, error) {
+	if o.projected != nil {
+		return json.Marshal(o.projected)
+	}
+	milestones := o.Milestones
+	if milestones == nil {
+		milestones = []api.Milestone{}
+	}
+	return json.Marshal(struct {
+		Milestones []api.Milestone `json:"milestones"`
+	}{Milestones: milestones})
 }
 
 type milestoneNumberInput struct {
@@ -69,6 +86,7 @@ func milestoneListDeclaration() surface.Declaration {
 		surface.CLIOption{Name: "direction", Description: "Sort direction: asc, desc", Kind: surface.CLIValueString, Default: "asc"},
 	)
 	options = append(options, surfacecli.PaginationOptions()...)
+	options = append(options, surfacecli.FieldsOption())
 	return surfacecli.DefineReadCommand(surfacecli.ReadSpec[milestoneListInput, milestoneListOutput]{
 		ID:      "milestone.list",
 		Summary: "List milestones",
@@ -83,14 +101,25 @@ func milestoneListDeclaration() surface.Declaration {
 				Direction: surfacecli.StringOption(values.Options, "direction"),
 				Page:      surfacecli.IntOption(values.Options, "page"),
 				PerPage:   surfacecli.IntOption(values.Options, "per-page"),
+				Fields:    strings.TrimSpace(surfacecli.StringOption(values.Options, "fields")),
 			}, nil
 		},
+		Validate: func(input milestoneListInput) error {
+			if err := surfacecli.ValidatePagination(input.Page, input.PerPage); err != nil {
+				return err
+			}
+			if input.Fields == "" {
+				return nil
+			}
+			_, err := surfacecli.ParseFields(input.Fields)
+			return err
+		},
 		Handler: func(input milestoneListInput, execCtx surface.ExecutionContext) (milestoneListOutput, error) {
-			client, err := cmdruntime.GetClient(execCtx.ContextOrBackground())
+			owner, repo, client, err := cmdruntime.ResolveOwnerRepoClient(execCtx.ContextOrBackground(), input.Owner, input.Repo)
 			if err != nil {
 				return milestoneListOutput{}, err
 			}
-			milestones, err := client.ListMilestones(input.Owner, input.Repo, api.ListMilestonesOptions{
+			milestones, err := client.ListMilestones(owner, repo, api.ListMilestonesOptions{
 				State:     input.State,
 				Sort:      input.Sort,
 				Direction: input.Direction,
@@ -100,7 +129,21 @@ func milestoneListDeclaration() surface.Declaration {
 			if err != nil {
 				return milestoneListOutput{}, fmt.Errorf("failed to list milestones: %w", err)
 			}
-			return milestoneListOutput{Milestones: milestones}, nil
+			out := milestoneListOutput{Milestones: milestones}
+			if input.Fields != "" {
+				items := milestones
+				if items == nil {
+					items = []api.Milestone{}
+				}
+				projected, err := surfacecli.ProjectFields(items, input.Fields)
+				if err != nil {
+					return milestoneListOutput{}, err
+				}
+				out.projected = struct {
+					Milestones any `json:"milestones"`
+				}{Milestones: projected}
+			}
+			return out, nil
 		},
 		RenderText: func(output milestoneListOutput, context surface.CLITextContext) error {
 			if len(output.Milestones) == 0 {
@@ -136,11 +179,11 @@ func milestoneViewDeclaration() surface.Declaration {
 			if err != nil {
 				return nil, fmt.Errorf("invalid milestone number: %w", err)
 			}
-			client, err := cmdruntime.GetClient(execCtx.ContextOrBackground())
+			owner, repo, client, err := cmdruntime.ResolveOwnerRepoClient(execCtx.ContextOrBackground(), input.Owner, input.Repo)
 			if err != nil {
 				return nil, err
 			}
-			milestone, err := client.GetMilestone(input.Owner, input.Repo, number)
+			milestone, err := client.GetMilestone(owner, repo, number)
 			if err != nil {
 				return nil, fmt.Errorf("failed to get milestone: %w", err)
 			}
@@ -184,15 +227,18 @@ func milestoneCreateDeclaration() surface.Declaration {
 				DueOn:       surfacecli.StringOption(values.Options, "due_on"),
 			}, nil
 		},
+		Validate: func(input milestoneCreateInput) error {
+			return cmdruntime.ValidateExplicitOwnerRepo(input.Owner, input.Repo)
+		},
 		PlanSummary: func(input milestoneCreateInput) string {
-			return fmt.Sprintf("Create milestone %q in %s/%s", input.Title, input.Owner, input.Repo)
+			return fmt.Sprintf("Create milestone %q in %s", input.Title, cmdruntime.FormatRepoTarget(input.Owner, input.Repo))
 		},
 		Execute: func(input milestoneCreateInput, execCtx surface.ExecutionContext) (*api.Milestone, error) {
-			client, err := cmdruntime.GetClient(execCtx.ContextOrBackground())
+			owner, repo, client, err := cmdruntime.ResolveOwnerRepoClient(execCtx.ContextOrBackground(), input.Owner, input.Repo)
 			if err != nil {
 				return nil, err
 			}
-			milestone, err := client.CreateMilestone(input.Owner, input.Repo, api.CreateMilestoneOptions{
+			milestone, err := client.CreateMilestone(owner, repo, api.CreateMilestoneOptions{
 				Title:       input.Title,
 				State:       input.State,
 				Description: input.Description,
@@ -237,20 +283,23 @@ func milestoneUpdateDeclaration() surface.Declaration {
 				DueOn:       surfacecli.StringOption(values.Options, "due_on"),
 			}, nil
 		},
+		Validate: func(input milestoneUpdateInput) error {
+			return cmdruntime.ValidateExplicitOwnerRepo(input.Owner, input.Repo)
+		},
 		PlanSummary: func(input milestoneUpdateInput) string {
-			return fmt.Sprintf("Update milestone #%s in %s/%s", input.Number, input.Owner, input.Repo)
+			return fmt.Sprintf("Update milestone #%s in %s", input.Number, cmdruntime.FormatRepoTarget(input.Owner, input.Repo))
 		},
 		Execute: func(input milestoneUpdateInput, execCtx surface.ExecutionContext) (*api.Milestone, error) {
 			number, err := strconv.Atoi(input.Number)
 			if err != nil {
 				return nil, fmt.Errorf("invalid milestone number: %w", err)
 			}
-			client, err := cmdruntime.GetClient(execCtx.ContextOrBackground())
+			owner, repo, client, err := cmdruntime.ResolveOwnerRepoClient(execCtx.ContextOrBackground(), input.Owner, input.Repo)
 			if err != nil {
 				return nil, err
 			}
 			// Gitee 更新里程碑接口仍要求携带 title/due_on，未提供时从当前里程碑补齐。
-			current, err := client.GetMilestone(input.Owner, input.Repo, number)
+			current, err := client.GetMilestone(owner, repo, number)
 			if err != nil {
 				return nil, fmt.Errorf("failed to load current milestone: %w", err)
 			}
@@ -262,7 +311,7 @@ func milestoneUpdateDeclaration() surface.Declaration {
 			if dueOn == "" {
 				dueOn = current.DueOn
 			}
-			milestone, err := client.UpdateMilestone(input.Owner, input.Repo, number, api.UpdateMilestoneOptions{
+			milestone, err := client.UpdateMilestone(owner, repo, number, api.UpdateMilestoneOptions{
 				Title:       title,
 				Description: input.Description,
 				State:       input.State,
@@ -297,19 +346,22 @@ func milestoneDeleteDeclaration() surface.Declaration {
 				Number: surfacecli.Argument(values, "number"),
 			}, nil
 		},
+		Validate: func(input milestoneNumberInput) error {
+			return cmdruntime.ValidateExplicitOwnerRepo(input.Owner, input.Repo)
+		},
 		PlanSummary: func(input milestoneNumberInput) string {
-			return fmt.Sprintf("Delete milestone #%s from %s/%s", input.Number, input.Owner, input.Repo)
+			return fmt.Sprintf("Delete milestone #%s from %s", input.Number, cmdruntime.FormatRepoTarget(input.Owner, input.Repo))
 		},
 		Execute: func(input milestoneNumberInput, execCtx surface.ExecutionContext) (surfacecli.ActionResult, error) {
 			number, err := strconv.Atoi(input.Number)
 			if err != nil {
 				return surfacecli.ActionResult{}, fmt.Errorf("invalid milestone number: %w", err)
 			}
-			client, err := cmdruntime.GetClient(execCtx.ContextOrBackground())
+			owner, repo, client, err := cmdruntime.ResolveOwnerRepoClient(execCtx.ContextOrBackground(), input.Owner, input.Repo)
 			if err != nil {
 				return surfacecli.ActionResult{}, err
 			}
-			if err := client.DeleteMilestone(input.Owner, input.Repo, number); err != nil {
+			if err := client.DeleteMilestone(owner, repo, number); err != nil {
 				return surfacecli.ActionResult{}, fmt.Errorf("failed to delete milestone: %w", err)
 			}
 			return surfacecli.ActionResult{

@@ -1,6 +1,7 @@
 package repostats
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	cobraadapter "github.com/ricsy/command-surface-go/adapter/cobra"
+	"github.com/ricsy/gt/internal/cmdruntime"
 	"github.com/ricsy/gt/internal/cmdtest"
 )
 
@@ -37,7 +39,7 @@ func TestRepoStatsCommandAndFlags(t *testing.T) {
 	cmdtest.AssertFlagsExist(t, languagesCmd, "owner", "repo")
 
 	contributorsCmd := cmdtest.FindSubcommand(t, root, "repostats", "contributors")
-	cmdtest.AssertFlagsExist(t, contributorsCmd, "owner", "repo")
+	cmdtest.AssertFlagsExist(t, contributorsCmd, "owner", "repo", "fields")
 }
 
 func TestRepoStatsExecutionContracts(t *testing.T) {
@@ -143,4 +145,148 @@ func TestRepoStatsExecutionContracts(t *testing.T) {
 			}
 		})
 	}
+}
+
+func stubNoGitWorkTree(t *testing.T) {
+	t.Helper()
+	orig := cmdruntime.GitIsInsideWorkTree
+	cmdruntime.GitIsInsideWorkTree = func(context.Context) (bool, error) { return false, nil }
+	t.Cleanup(func() {
+		cmdruntime.GitIsInsideWorkTree = orig
+	})
+}
+
+func TestRepoStatsOwnerRepoResolutionScopeAndProjection(t *testing.T) {
+	t.Run("repo owner/repo format without -o hits target API and renders resolved owner/repo", func(t *testing.T) {
+		cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+			if req.Method != http.MethodGet || req.URL.Path != "/api/v5/repos/gitee/demo/contributors" {
+				t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
+			}
+			return cmdtest.JSONResponse(http.StatusOK, `[{"name":"alice","email":"alice@example.com","contributions":12}]`), nil
+		})
+		_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), repostatsGroup())
+		stdout, _, err := cmdtest.ExecuteCommand(root, "repostats", "contributors", "--repo", "gitee/demo")
+		if err != nil {
+			t.Fatalf("Execute() error: %v (%s)", err, cmdtest.RenderCLIError(err))
+		}
+		if !strings.Contains(stdout, "Contributors for gitee/demo") || !strings.Contains(stdout, "alice (alice@example.com): 12 contributions") {
+			t.Fatalf("stdout = %q", stdout)
+		}
+	})
+
+	t.Run("legacy -o owner -r repo remains compatible", func(t *testing.T) {
+		cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+			if req.Method != http.MethodGet || req.URL.Path != "/api/v5/repos/gitee/demo/languages" {
+				t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
+			}
+			return cmdtest.JSONResponse(http.StatusOK, `{"languages":{"Go":1234}}`), nil
+		})
+		_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), repostatsGroup())
+		stdout, _, err := cmdtest.ExecuteCommand(root, "repostats", "languages", "-o", "gitee", "-r", "demo")
+		if err != nil {
+			t.Fatalf("Execute() error: %v (%s)", err, cmdtest.RenderCLIError(err))
+		}
+		if !strings.Contains(stdout, "Languages for gitee/demo") {
+			t.Fatalf("stdout = %q", stdout)
+		}
+	})
+
+	t.Run("missing repo context fails with unified error and zero HTTP calls", func(t *testing.T) {
+		stubNoGitWorkTree(t)
+		called := false
+		cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+			called = true
+			return nil, nil
+		})
+		_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), repostatsGroup())
+		_, _, err := cmdtest.ExecuteCommand(root, "repostats", "contributors")
+		if err == nil || !strings.Contains(cmdtest.RenderCLIError(err), "repo is required") {
+			t.Fatalf("expected repo is required error, got %v (%s)", err, cmdtest.RenderCLIError(err))
+		}
+		if called {
+			t.Fatal("expected zero HTTP requests when repo context is missing")
+		}
+	})
+
+	t.Run("org repo scope blocks out-of-scope owner with zero HTTP calls", func(t *testing.T) {
+		for _, args := range [][]string{
+			{"repostats", "contributors", "-o", "alice", "-r", "demo"},
+			{"repostats", "contributors", "--repo", "alice/demo"},
+		} {
+			t.Run(strings.Join(args, " "), func(t *testing.T) {
+				called := false
+				cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+					called = true
+					return nil, nil
+				})
+				t.Setenv("GT_REPO_SCOPE_MODE", "org")
+				t.Setenv("GT_REPO_SCOPE_NAMESPACE", "gitee")
+				_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), repostatsGroup())
+				_, _, err := cmdtest.ExecuteCommand(root, args...)
+				if err == nil || !strings.Contains(cmdtest.RenderCLIError(err), "outside the active scope") {
+					t.Fatalf("expected repo scope error, got %v (%s)", err, cmdtest.RenderCLIError(err))
+				}
+				if called {
+					t.Fatal("expected zero HTTP requests when blocked by repo scope")
+				}
+			})
+		}
+	})
+
+	t.Run("fields projects contributors JSON and TOON outputs and rejects unknown fields", func(t *testing.T) {
+		body := `[{"name":"alice","email":"alice@example.com","contributions":12}]`
+		for _, formatArgs := range [][]string{{"--json"}, {"--format", "toon"}} {
+			cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+				return cmdtest.JSONResponse(http.StatusOK, body), nil
+			})
+			_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), repostatsGroup())
+			args := append([]string{"repostats", "contributors", "--repo", "gitee/demo", "--fields", "name,contributions"}, formatArgs...)
+			stdout, _, err := cmdtest.ExecuteCommand(root, args...)
+			if err != nil {
+				t.Fatalf("Execute(%v) error: %v (%s)", args, err, cmdtest.RenderCLIError(err))
+			}
+			if !strings.Contains(stdout, "alice") || strings.Contains(stdout, "alice@example.com") {
+				t.Fatalf("unexpected projected stdout: %s", stdout)
+			}
+		}
+
+		// 验证未知字段报错
+		cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+			return cmdtest.JSONResponse(http.StatusOK, body), nil
+		})
+		_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), repostatsGroup())
+		_, _, err := cmdtest.ExecuteCommand(root, "repostats", "contributors", "--repo", "gitee/demo", "--fields", "no_such_field", "--json")
+		if err == nil || !strings.Contains(cmdtest.RenderCLIError(err), "available fields:") {
+			t.Fatalf("expected unknown fields error, got %v (%s)", err, cmdtest.RenderCLIError(err))
+		}
+
+		// 验证空字段段零网络拒绝
+		called := false
+		cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+			called = true
+			return nil, nil
+		})
+		_, root2 := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), repostatsGroup())
+		_, _, err = cmdtest.ExecuteCommand(root2, "repostats", "contributors", "--repo", "gitee/demo", "--fields", "name, ,email")
+		if err == nil || !strings.Contains(cmdtest.RenderCLIError(err), "empty field name") {
+			t.Fatalf("expected empty field name error, got %v (%s)", err, cmdtest.RenderCLIError(err))
+		}
+		if called {
+			t.Fatal("expected zero HTTP requests for invalid --fields syntax")
+		}
+	})
+
+	t.Run("empty contributors JSON normalizes nil slice to empty array", func(t *testing.T) {
+		cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+			return cmdtest.JSONResponse(http.StatusOK, `null`), nil
+		})
+		_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), repostatsGroup())
+		stdout, _, err := cmdtest.ExecuteCommand(root, "repostats", "contributors", "--repo", "gitee/demo", "--json")
+		if err != nil {
+			t.Fatalf("Execute() error: %v (%s)", err, cmdtest.RenderCLIError(err))
+		}
+		if strings.TrimSpace(stdout) != `{"owner":"gitee","repo":"demo","contributors":[]}` {
+			t.Fatalf("stdout = %q", stdout)
+		}
+	})
 }

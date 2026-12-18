@@ -1,6 +1,7 @@
 package notification
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	cobraadapter "github.com/ricsy/command-surface-go/adapter/cobra"
+	"github.com/ricsy/gt/internal/cmdruntime"
 	"github.com/ricsy/gt/internal/cmdtest"
 )
 
@@ -29,13 +31,13 @@ func TestNotificationCommandFlags(t *testing.T) {
 	}
 
 	repoListCmd := cmdtest.FindSubcommand(t, root, "notification", "repo", "list")
-	cmdtest.AssertFlagsExist(t, repoListCmd, "repo", "owner", "unread", "participating", "type", "since", "before", "ids", "page", "per-page")
+	cmdtest.AssertFlagsExist(t, repoListCmd, "repo", "owner", "unread", "participating", "type", "since", "before", "ids", "page", "per-page", "fields")
 
 	repoMarkReadCmd := cmdtest.FindSubcommand(t, root, "notification", "repo", "mark-read")
 	cmdtest.AssertFlagsExist(t, repoMarkReadCmd, "repo", "owner", "ids")
 
 	threadListCmd := cmdtest.FindSubcommand(t, root, "notification", "thread", "list")
-	cmdtest.AssertFlagsExist(t, threadListCmd, "unread", "participating", "type", "since", "before", "ids", "page", "per-page")
+	cmdtest.AssertFlagsExist(t, threadListCmd, "unread", "participating", "type", "since", "before", "ids", "page", "per-page", "fields")
 
 	threadMarkAllCmd := cmdtest.FindSubcommand(t, root, "notification", "thread", "mark-all-read")
 	cmdtest.AssertFlagsExist(t, threadMarkAllCmd, "ids")
@@ -50,7 +52,7 @@ func TestNotificationCommandFlags(t *testing.T) {
 	cmdtest.AssertFlagsExist(t, countCmd, "unread")
 
 	messageListCmd := cmdtest.FindSubcommand(t, root, "notification", "message", "list")
-	cmdtest.AssertFlagsExist(t, messageListCmd, "unread", "since", "before", "ids", "page", "per-page")
+	cmdtest.AssertFlagsExist(t, messageListCmd, "unread", "since", "before", "ids", "page", "per-page", "fields")
 
 	messageCreateCmd := cmdtest.FindSubcommand(t, root, "notification", "message", "create")
 	cmdtest.AssertFlagsExist(t, messageCreateCmd, "username", "content")
@@ -258,4 +260,248 @@ func TestNotificationExecutionContracts(t *testing.T) {
 			}
 		})
 	}
+}
+
+func stubNoGitWorkTree(t *testing.T) {
+	t.Helper()
+	orig := cmdruntime.GitIsInsideWorkTree
+	cmdruntime.GitIsInsideWorkTree = func(context.Context) (bool, error) { return false, nil }
+	t.Cleanup(func() {
+		cmdruntime.GitIsInsideWorkTree = orig
+	})
+}
+
+func TestNotificationOwnerRepoResolutionScopeAndProjection(t *testing.T) {
+	t.Run("repo owner/repo format without -o hits target API", func(t *testing.T) {
+		cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+			if req.Method != http.MethodGet || req.URL.Path != "/api/v5/repos/gitee/demo/notifications" {
+				t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
+			}
+			return cmdtest.JSONResponse(http.StatusOK, `{"total_count":1,"list":[{"id":5,"unread":true,"subject":{"title":"PR review"},"repository":{"full_name":"gitee/demo"}}]}`), nil
+		})
+		_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), notificationGroups()...)
+		stdout, _, err := cmdtest.ExecuteCommand(root, "notification", "repo", "list", "--repo", "gitee/demo")
+		if err != nil {
+			t.Fatalf("Execute() error: %v (%s)", err, cmdtest.RenderCLIError(err))
+		}
+		if !strings.Contains(stdout, "#5 PR review [UNREAD] - gitee/demo") {
+			t.Fatalf("stdout = %q", stdout)
+		}
+	})
+
+	t.Run("legacy -o owner -r repo remains compatible", func(t *testing.T) {
+		cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+			if req.Method != http.MethodPut || req.URL.Path != "/api/v5/repos/gitee/demo/notifications" {
+				t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
+			}
+			return cmdtest.JSONResponse(http.StatusNoContent, ""), nil
+		})
+		_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), notificationGroups()...)
+		stdout, _, err := cmdtest.ExecuteCommand(root, "notification", "repo", "mark-read", "-o", "gitee", "-r", "demo")
+		if err != nil {
+			t.Fatalf("Execute() error: %v (%s)", err, cmdtest.RenderCLIError(err))
+		}
+		if !strings.Contains(stdout, "Notifications marked as read") {
+			t.Fatalf("stdout = %q", stdout)
+		}
+	})
+
+	t.Run("dry-run plan summary formats --repo owner/repo cleanly", func(t *testing.T) {
+		_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), notificationGroups()...)
+		stdout, _, err := cmdtest.ExecuteCommand(root, "notification", "repo", "mark-read", "--repo", "gitee/demo", "--dry-run")
+		if err != nil {
+			t.Fatalf("Execute() error: %v (%s)", err, cmdtest.RenderCLIError(err))
+		}
+		if !strings.Contains(stdout, "Mark notifications as read for gitee/demo") {
+			t.Fatalf("dry-run stdout = %q", stdout)
+		}
+	})
+
+	t.Run("missing repo context fails with unified error and zero HTTP calls", func(t *testing.T) {
+		stubNoGitWorkTree(t)
+		called := false
+		cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+			called = true
+			return nil, nil
+		})
+		_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), notificationGroups()...)
+		_, _, err := cmdtest.ExecuteCommand(root, "notification", "repo", "list")
+		if err == nil || !strings.Contains(cmdtest.RenderCLIError(err), "repo is required") {
+			t.Fatalf("expected repo is required error, got %v (%s)", err, cmdtest.RenderCLIError(err))
+		}
+		if called {
+			t.Fatal("expected zero HTTP requests when repo context is missing")
+		}
+	})
+
+	t.Run("org repo scope blocks out-of-scope owner with zero HTTP calls", func(t *testing.T) {
+		for _, args := range [][]string{
+			{"notification", "repo", "list", "-o", "alice", "-r", "demo"},
+			{"notification", "repo", "list", "--repo", "alice/demo"},
+		} {
+			t.Run(strings.Join(args, " "), func(t *testing.T) {
+				called := false
+				cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+					called = true
+					return nil, nil
+				})
+				t.Setenv("GT_REPO_SCOPE_MODE", "org")
+				t.Setenv("GT_REPO_SCOPE_NAMESPACE", "gitee")
+				_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), notificationGroups()...)
+				_, _, err := cmdtest.ExecuteCommand(root, args...)
+				if err == nil || !strings.Contains(cmdtest.RenderCLIError(err), "outside the active scope") {
+					t.Fatalf("expected repo scope error, got %v (%s)", err, cmdtest.RenderCLIError(err))
+				}
+				if called {
+					t.Fatal("expected zero HTTP requests when blocked by repo scope")
+				}
+			})
+		}
+	})
+
+	t.Run("fields projects repo and thread notification lists and rejects unknown fields", func(t *testing.T) {
+		body := `{"total_count":1,"list":[{"id":5,"unread":true,"html_url":"https://gitee.com/n/5","subject":{"title":"PR review"},"repository":{"full_name":"gitee/demo"}}]}`
+		for _, baseArgs := range [][]string{
+			{"notification", "repo", "list", "--repo", "gitee/demo"},
+			{"notification", "thread", "list"},
+		} {
+			for _, formatArgs := range [][]string{{"--json"}, {"--format", "toon"}} {
+				cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+					return cmdtest.JSONResponse(http.StatusOK, body), nil
+				})
+				_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), notificationGroups()...)
+				args := append(append([]string{}, baseArgs...), "--fields", "id,unread")
+				args = append(args, formatArgs...)
+				stdout, _, err := cmdtest.ExecuteCommand(root, args...)
+				if err != nil {
+					t.Fatalf("Execute(%v) error: %v (%s)", args, err, cmdtest.RenderCLIError(err))
+				}
+				if !strings.Contains(stdout, "total_count") || strings.Contains(stdout, "html_url") || strings.Contains(stdout, "PR review") {
+					t.Fatalf("unexpected projected stdout for %v: %s", args, stdout)
+				}
+			}
+		}
+
+		// 验证未知字段报错
+		cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+			return cmdtest.JSONResponse(http.StatusOK, body), nil
+		})
+		_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), notificationGroups()...)
+		_, _, err := cmdtest.ExecuteCommand(root, "notification", "repo", "list", "--repo", "gitee/demo", "--fields", "no_such_field", "--json")
+		if err == nil || !strings.Contains(cmdtest.RenderCLIError(err), "available fields:") {
+			t.Fatalf("expected unknown fields error, got %v (%s)", err, cmdtest.RenderCLIError(err))
+		}
+
+		// 验证空字段段零网络拒绝
+		called := false
+		cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+			called = true
+			return nil, nil
+		})
+		_, root2 := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), notificationGroups()...)
+		_, _, err = cmdtest.ExecuteCommand(root2, "notification", "thread", "list", "--fields", "id, ")
+		if err == nil || !strings.Contains(cmdtest.RenderCLIError(err), "empty field name") {
+			t.Fatalf("expected empty field name error, got %v (%s)", err, cmdtest.RenderCLIError(err))
+		}
+		if called {
+			t.Fatal("expected zero HTTP requests for invalid --fields syntax")
+		}
+	})
+
+	t.Run("dry-run repo mark-read rejects owner/repo conflicts orphan owner and out-of-scope with zero HTTP calls", func(t *testing.T) {
+		dryRunCases := []struct {
+			name        string
+			args        []string
+			scopeMode   string
+			scopeNS     string
+			wantErrText string
+		}{
+			{
+				name:        "conflict",
+				args:        []string{"notification", "repo", "mark-read", "-o", "alice", "-r", "gitee/demo", "--dry-run"},
+				wantErrText: "conflicts with --repo",
+			},
+			{
+				name:        "orphan owner",
+				args:        []string{"notification", "repo", "mark-read", "-o", "alice", "--dry-run"},
+				wantErrText: "--repo is required when --owner is specified",
+			},
+			{
+				name:        "org scope violation",
+				args:        []string{"notification", "repo", "mark-read", "--repo", "alice/demo", "--dry-run"},
+				scopeMode:   "org",
+				scopeNS:     "gitee",
+				wantErrText: "outside the active scope",
+			},
+		}
+		for _, tc := range dryRunCases {
+			t.Run(tc.name, func(t *testing.T) {
+				called := false
+				cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+					called = true
+					return nil, nil
+				})
+				if tc.scopeMode != "" {
+					t.Setenv("GT_REPO_SCOPE_MODE", tc.scopeMode)
+					t.Setenv("GT_REPO_SCOPE_NAMESPACE", tc.scopeNS)
+				}
+				_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), notificationGroups()...)
+				_, _, err := cmdtest.ExecuteCommand(root, tc.args...)
+				if err == nil || !strings.Contains(cmdtest.RenderCLIError(err), tc.wantErrText) {
+					t.Fatalf("expected error containing %q, got %v (%s)", tc.wantErrText, err, cmdtest.RenderCLIError(err))
+				}
+				if called {
+					t.Fatal("expected zero HTTP requests on dry-run validation failure")
+				}
+			})
+		}
+	})
+
+	t.Run("pagination rejects negative page and per-page over 100 with zero HTTP calls", func(t *testing.T) {
+		for _, tc := range []struct {
+			args        []string
+			wantErrText string
+		}{
+			{args: []string{"notification", "repo", "list", "--repo", "gitee/demo", "--page", "-1"}, wantErrText: "--page must be non-negative"},
+			{args: []string{"notification", "repo", "list", "--repo", "gitee/demo", "--per-page", "101"}, wantErrText: "--per-page must not exceed 100"},
+			{args: []string{"notification", "thread", "list", "--page", "-1"}, wantErrText: "--page must be non-negative"},
+			{args: []string{"notification", "thread", "list", "--per-page", "101"}, wantErrText: "--per-page must not exceed 100"},
+			{args: []string{"notification", "message", "list", "--page", "-1"}, wantErrText: "--page must be non-negative"},
+			{args: []string{"notification", "message", "list", "--per-page", "101"}, wantErrText: "--per-page must not exceed 100"},
+		} {
+			called := false
+			cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+				called = true
+				return nil, nil
+			})
+			_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), notificationGroups()...)
+			_, _, err := cmdtest.ExecuteCommand(root, tc.args...)
+			if err == nil || !strings.Contains(cmdtest.RenderCLIError(err), tc.wantErrText) {
+				t.Fatalf("args %v: expected error %q, got %v (%s)", tc.args, tc.wantErrText, err, cmdtest.RenderCLIError(err))
+			}
+			if called {
+				t.Fatalf("args %v: expected zero HTTP calls", tc.args)
+			}
+		}
+	})
+
+	t.Run("empty list JSON normalizes nil list to empty array", func(t *testing.T) {
+		cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+			return cmdtest.JSONResponse(http.StatusOK, `{"total_count":0,"list":null}`), nil
+		})
+		for _, args := range [][]string{
+			{"notification", "repo", "list", "--repo", "gitee/demo", "--json"},
+			{"notification", "thread", "list", "--json"},
+			{"notification", "message", "list", "--json"},
+		} {
+			_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), notificationGroups()...)
+			stdout, _, err := cmdtest.ExecuteCommand(root, args...)
+			if err != nil {
+				t.Fatalf("Execute(%v) error: %v (%s)", args, err, cmdtest.RenderCLIError(err))
+			}
+			if strings.TrimSpace(stdout) != `{"total_count":0,"list":[]}` {
+				t.Fatalf("args %v: stdout = %q, want {\"total_count\":0,\"list\":[]}", args, stdout)
+			}
+		}
+	})
 }

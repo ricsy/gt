@@ -2,8 +2,10 @@
 package check
 
 import (
+	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 
 	surface "github.com/ricsy/command-surface-go"
 	"github.com/ricsy/gt/internal/cmdruntime"
@@ -50,6 +52,7 @@ type checkAnnotationsInput struct {
 	CheckRunID string `json:"check_run_id"`
 	Page       int    `json:"page,omitempty"`
 	PerPage    int    `json:"per_page,omitempty"`
+	Fields     string `json:"fields,omitempty"`
 }
 
 type checkCommitsInput struct {
@@ -58,6 +61,47 @@ type checkCommitsInput struct {
 	Ref     string `json:"ref"`
 	Page    int    `json:"page,omitempty"`
 	PerPage int    `json:"per_page,omitempty"`
+	Fields  string `json:"fields,omitempty"`
+}
+
+type checkAnnotationsOutput struct {
+	Items     []response.CheckAnnotation
+	projected any
+}
+
+func (o checkAnnotationsOutput) MarshalJSON() ([]byte, error) {
+	if o.projected != nil {
+		return json.Marshal(o.projected)
+	}
+	items := o.Items
+	if items == nil {
+		items = []response.CheckAnnotation{}
+	}
+	return json.Marshal(items)
+}
+
+type checkRunsOutput struct {
+	Items     []response.CheckRun
+	projected any
+}
+
+func (o checkRunsOutput) MarshalJSON() ([]byte, error) {
+	if o.projected != nil {
+		return json.Marshal(o.projected)
+	}
+	items := o.Items
+	if items == nil {
+		items = []response.CheckRun{}
+	}
+	return json.Marshal(items)
+}
+
+func validateCheckFields(fields string) error {
+	if fields == "" {
+		return nil
+	}
+	_, err := surfacecli.ParseFields(fields)
+	return err
 }
 
 func parseCheckRunID(raw string) (int64, error) {
@@ -98,15 +142,18 @@ func SurfaceDeclarations() []surface.Declaration {
 					OutputText:    surfacecli.StringOption(values.Options, "output_text"),
 				}, nil
 			},
+			Validate: func(input checkCreateInput) error {
+				return cmdruntime.ValidateExplicitOwnerRepo(input.Owner, input.Repo)
+			},
 			PlanSummary: func(input checkCreateInput) string {
-				return fmt.Sprintf("Create check run %q on %s/%s", input.Name, input.Owner, input.Repo)
+				return fmt.Sprintf("Create check run %q on %s", input.Name, cmdruntime.FormatRepoTarget(input.Owner, input.Repo))
 			},
 			Execute: func(input checkCreateInput, execCtx surface.ExecutionContext) (*response.CheckRun, error) {
-				client, err := cmdruntime.GetClient(execCtx.ContextOrBackground())
+				owner, repo, client, err := cmdruntime.ResolveOwnerRepoClient(execCtx.ContextOrBackground(), input.Owner, input.Repo)
 				if err != nil {
 					return nil, err
 				}
-				checkRun, err := client.CreateCheckRun(input.Owner, input.Repo, api.CreateCheckRunOptions{
+				checkRun, err := client.CreateCheckRun(owner, repo, api.CreateCheckRunOptions{
 					Name:          input.Name,
 					HeadSHA:       input.HeadSHA,
 					DetailsURL:    input.DetailsURL,
@@ -145,11 +192,11 @@ func SurfaceDeclarations() []surface.Declaration {
 				if err != nil {
 					return nil, err
 				}
-				client, err := cmdruntime.GetClient(execCtx.ContextOrBackground())
+				owner, repo, client, err := cmdruntime.ResolveOwnerRepoClient(execCtx.ContextOrBackground(), input.Owner, input.Repo)
 				if err != nil {
 					return nil, err
 				}
-				checkRun, err := client.GetCheckRun(input.Owner, input.Repo, checkRunID)
+				checkRun, err := client.GetCheckRun(owner, repo, checkRunID)
 				if err != nil {
 					return nil, fmt.Errorf("failed to get check run: %w", err)
 				}
@@ -198,19 +245,22 @@ func SurfaceDeclarations() []surface.Declaration {
 					OutputText:    surfacecli.StringOption(values.Options, "output_text"),
 				}, nil
 			},
+			Validate: func(input checkUpdateInput) error {
+				return cmdruntime.ValidateExplicitOwnerRepo(input.Owner, input.Repo)
+			},
 			PlanSummary: func(input checkUpdateInput) string {
-				return fmt.Sprintf("Update check run #%s on %s/%s", input.CheckRunID, input.Owner, input.Repo)
+				return fmt.Sprintf("Update check run #%s on %s", input.CheckRunID, cmdruntime.FormatRepoTarget(input.Owner, input.Repo))
 			},
 			Execute: func(input checkUpdateInput, execCtx surface.ExecutionContext) (*response.CheckRun, error) {
 				checkRunID, err := parseCheckRunID(input.CheckRunID)
 				if err != nil {
 					return nil, err
 				}
-				client, err := cmdruntime.GetClient(execCtx.ContextOrBackground())
+				owner, repo, client, err := cmdruntime.ResolveOwnerRepoClient(execCtx.ContextOrBackground(), input.Owner, input.Repo)
 				if err != nil {
 					return nil, err
 				}
-				checkRun, err := client.UpdateCheckRun(input.Owner, input.Repo, checkRunID, api.UpdateCheckRunOptions{
+				checkRun, err := client.UpdateCheckRun(owner, repo, checkRunID, api.UpdateCheckRunOptions{
 					DetailsURL:    input.DetailsURL,
 					Status:        input.Status,
 					StartedAt:     input.StartedAt,
@@ -230,14 +280,14 @@ func SurfaceDeclarations() []surface.Declaration {
 				return err
 			},
 		}),
-		surfacecli.DefineReadCommand(surfacecli.ReadSpec[checkAnnotationsInput, []response.CheckAnnotation]{
+		surfacecli.DefineReadCommand(surfacecli.ReadSpec[checkAnnotationsInput, checkAnnotationsOutput]{
 			ID:      "check.annotations",
 			Summary: "Get check run annotations",
 			Path:    []string{"check", "annotations"},
 			Arguments: []surface.CLIArgument{
 				{Name: "check_run_id", Description: "Check run ID", Required: true},
 			},
-			Options: append(surfacecli.OwnerRepoOptions(), surfacecli.PaginationOptions()...),
+			Options: append(append(surfacecli.OwnerRepoOptions(), surfacecli.PaginationOptions()...), surfacecli.FieldsOption()),
 			Decode: func(values surface.CLIValues) (checkAnnotationsInput, error) {
 				return checkAnnotationsInput{
 					Owner:      surfacecli.StringOption(values.Options, "owner"),
@@ -245,45 +295,64 @@ func SurfaceDeclarations() []surface.Declaration {
 					CheckRunID: surfacecli.Argument(values, "check_run_id"),
 					Page:       surfacecli.IntOption(values.Options, "page"),
 					PerPage:    surfacecli.IntOption(values.Options, "per-page"),
+					Fields:     strings.TrimSpace(surfacecli.StringOption(values.Options, "fields")),
 				}, nil
 			},
-			Handler: func(input checkAnnotationsInput, execCtx surface.ExecutionContext) ([]response.CheckAnnotation, error) {
+			Validate: func(input checkAnnotationsInput) error {
+				if err := surfacecli.ValidatePagination(input.Page, input.PerPage); err != nil {
+					return err
+				}
+				return validateCheckFields(input.Fields)
+			},
+			Handler: func(input checkAnnotationsInput, execCtx surface.ExecutionContext) (checkAnnotationsOutput, error) {
 				checkRunID, err := parseCheckRunID(input.CheckRunID)
 				if err != nil {
-					return nil, err
+					return checkAnnotationsOutput{}, err
 				}
-				client, err := cmdruntime.GetClient(execCtx.ContextOrBackground())
+				owner, repo, client, err := cmdruntime.ResolveOwnerRepoClient(execCtx.ContextOrBackground(), input.Owner, input.Repo)
 				if err != nil {
-					return nil, err
+					return checkAnnotationsOutput{}, err
 				}
-				annotations, err := client.GetCheckRunAnnotations(input.Owner, input.Repo, checkRunID, api.ListCheckRunAnnotationsOptions{
+				annotations, err := client.GetCheckRunAnnotations(owner, repo, checkRunID, api.ListCheckRunAnnotationsOptions{
 					Page:    input.Page,
 					PerPage: input.PerPage,
 				})
 				if err != nil {
-					return nil, fmt.Errorf("failed to get check run annotations: %w", err)
+					return checkAnnotationsOutput{}, fmt.Errorf("failed to get check run annotations: %w", err)
 				}
-				return annotations, nil
+				out := checkAnnotationsOutput{Items: annotations}
+				if input.Fields != "" {
+					items := annotations
+					if items == nil {
+						items = []response.CheckAnnotation{}
+					}
+					projected, err := surfacecli.ProjectFields(items, input.Fields)
+					if err != nil {
+						return checkAnnotationsOutput{}, err
+					}
+					out.projected = projected
+				}
+				return out, nil
 			},
-			RenderText: func(annotations []response.CheckAnnotation, context surface.CLITextContext) error {
-				if len(annotations) == 0 {
+			RenderText: func(output checkAnnotationsOutput, context surface.CLITextContext) error {
+				if len(output.Items) == 0 {
 					_, err := fmt.Fprintln(context.Writer, "No annotations found")
 					return err
 				}
-				for _, a := range annotations {
+				for _, a := range output.Items {
 					_, _ = fmt.Fprintf(context.Writer, "[%s] %s:%d-%d %s\n", a.AnnotationLevel, a.Path, a.StartLine, a.EndLine, a.Message)
 				}
 				return nil
 			},
 		}),
-		surfacecli.DefineReadCommand(surfacecli.ReadSpec[checkCommitsInput, []response.CheckRun]{
+		surfacecli.DefineReadCommand(surfacecli.ReadSpec[checkCommitsInput, checkRunsOutput]{
 			ID:      "check.commits",
 			Summary: "List check runs for a commit",
 			Path:    []string{"check", "commits"},
 			Arguments: []surface.CLIArgument{
 				{Name: "ref", Description: "Commit reference", Required: true},
 			},
-			Options: append(surfacecli.OwnerRepoOptions(), surfacecli.PaginationOptions()...),
+			Options: append(append(surfacecli.OwnerRepoOptions(), surfacecli.PaginationOptions()...), surfacecli.FieldsOption()),
 			Decode: func(values surface.CLIValues) (checkCommitsInput, error) {
 				return checkCommitsInput{
 					Owner:   surfacecli.StringOption(values.Options, "owner"),
@@ -291,28 +360,47 @@ func SurfaceDeclarations() []surface.Declaration {
 					Ref:     surfacecli.Argument(values, "ref"),
 					Page:    surfacecli.IntOption(values.Options, "page"),
 					PerPage: surfacecli.IntOption(values.Options, "per-page"),
+					Fields:  strings.TrimSpace(surfacecli.StringOption(values.Options, "fields")),
 				}, nil
 			},
-			Handler: func(input checkCommitsInput, execCtx surface.ExecutionContext) ([]response.CheckRun, error) {
-				client, err := cmdruntime.GetClient(execCtx.ContextOrBackground())
-				if err != nil {
-					return nil, err
+			Validate: func(input checkCommitsInput) error {
+				if err := surfacecli.ValidatePagination(input.Page, input.PerPage); err != nil {
+					return err
 				}
-				checkRuns, err := client.ListCommitCheckRuns(input.Owner, input.Repo, input.Ref, api.ListCheckRunsOptions{
+				return validateCheckFields(input.Fields)
+			},
+			Handler: func(input checkCommitsInput, execCtx surface.ExecutionContext) (checkRunsOutput, error) {
+				owner, repo, client, err := cmdruntime.ResolveOwnerRepoClient(execCtx.ContextOrBackground(), input.Owner, input.Repo)
+				if err != nil {
+					return checkRunsOutput{}, err
+				}
+				checkRuns, err := client.ListCommitCheckRuns(owner, repo, input.Ref, api.ListCheckRunsOptions{
 					Page:    input.Page,
 					PerPage: input.PerPage,
 				})
 				if err != nil {
-					return nil, fmt.Errorf("failed to list commit check runs: %w", err)
+					return checkRunsOutput{}, fmt.Errorf("failed to list commit check runs: %w", err)
 				}
-				return checkRuns, nil
+				out := checkRunsOutput{Items: checkRuns}
+				if input.Fields != "" {
+					items := checkRuns
+					if items == nil {
+						items = []response.CheckRun{}
+					}
+					projected, err := surfacecli.ProjectFields(items, input.Fields)
+					if err != nil {
+						return checkRunsOutput{}, err
+					}
+					out.projected = projected
+				}
+				return out, nil
 			},
-			RenderText: func(checkRuns []response.CheckRun, context surface.CLITextContext) error {
-				if len(checkRuns) == 0 {
+			RenderText: func(output checkRunsOutput, context surface.CLITextContext) error {
+				if len(output.Items) == 0 {
 					_, err := fmt.Fprintln(context.Writer, "No check runs found")
 					return err
 				}
-				for _, cr := range checkRuns {
+				for _, cr := range output.Items {
 					_, _ = fmt.Fprintf(context.Writer, "#%d [%s] %s (%s)\n", cr.ID, cr.Status, cr.Name, cr.HeadSHA)
 				}
 				return nil

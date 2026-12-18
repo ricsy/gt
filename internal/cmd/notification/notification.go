@@ -1,8 +1,10 @@
 package notification
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 
 	surface "github.com/ricsy/command-surface-go"
 	"github.com/ricsy/gt/internal/cmdruntime"
@@ -22,6 +24,7 @@ type repoListInput struct {
 	IDs           string `json:"ids,omitempty"`
 	Page          int    `json:"page,omitempty"`
 	PerPage       int    `json:"per_page,omitempty"`
+	Fields        string `json:"fields,omitempty"`
 }
 
 type repoMarkReadInput struct {
@@ -39,6 +42,67 @@ type threadListInput struct {
 	IDs           string `json:"ids,omitempty"`
 	Page          int    `json:"page,omitempty"`
 	PerPage       int    `json:"per_page,omitempty"`
+	Fields        string `json:"fields,omitempty"`
+}
+
+type notificationListOutput struct {
+	Result    *response.UserNotificationList
+	projected any
+}
+
+func (o notificationListOutput) MarshalJSON() ([]byte, error) {
+	if o.projected != nil {
+		return json.Marshal(o.projected)
+	}
+	var totalCount int64
+	items := []response.UserNotification{}
+	if o.Result != nil {
+		totalCount = o.Result.TotalCount
+		if o.Result.List != nil {
+			items = o.Result.List
+		}
+	}
+	return json.Marshal(struct {
+		TotalCount int64                       `json:"total_count"`
+		List       []response.UserNotification `json:"list"`
+	}{
+		TotalCount: totalCount,
+		List:       items,
+	})
+}
+
+func validateNotificationFields(fields string) error {
+	if fields == "" {
+		return nil
+	}
+	_, err := surfacecli.ParseFields(fields)
+	return err
+}
+
+func buildNotificationListOutput(result *response.UserNotificationList, fields string) (notificationListOutput, error) {
+	out := notificationListOutput{Result: result}
+	if fields != "" {
+		var totalCount int64
+		items := []response.UserNotification{}
+		if result != nil {
+			totalCount = result.TotalCount
+			if result.List != nil {
+				items = result.List
+			}
+		}
+		projected, err := surfacecli.ProjectFields(items, fields)
+		if err != nil {
+			return notificationListOutput{}, err
+		}
+		out.projected = struct {
+			TotalCount int64 `json:"total_count"`
+			List       any   `json:"list"`
+		}{
+			TotalCount: totalCount,
+			List:       projected,
+		}
+	}
+	return out, nil
 }
 
 type idsInput struct {
@@ -54,7 +118,7 @@ type countInput struct {
 }
 
 func threadFilterOptions() []surface.CLIOption {
-	return append([]surface.CLIOption{
+	opts := append([]surface.CLIOption{
 		{Name: "unread", Description: "Only show unread notifications", Kind: surface.CLIValueBool},
 		{Name: "participating", Description: "Only show participating notifications", Kind: surface.CLIValueBool},
 		{Name: "type", Description: "Filter by type: all, event, referer", Kind: surface.CLIValueString},
@@ -62,6 +126,7 @@ func threadFilterOptions() []surface.CLIOption {
 		{Name: "before", Description: "Notifications before this time (ISO 8601)", Kind: surface.CLIValueString},
 		{Name: "ids", Description: "Filter by notification IDs (comma-separated)", Kind: surface.CLIValueString},
 	}, surfacecli.PaginationOptions()...)
+	return append(opts, surfacecli.FieldsOption())
 }
 
 func decodeID(values surface.CLIValues) (idInput, error) {
@@ -178,7 +243,7 @@ func defineMarkSingleReadCommand(
 // SurfaceDeclarations 返回 notification 领域的全部命令声明。
 func SurfaceDeclarations() []surface.Declaration {
 	declarations := []surface.Declaration{
-		surfacecli.DefineReadCommand(surfacecli.ReadSpec[repoListInput, *response.UserNotificationList]{
+		surfacecli.DefineReadCommand(surfacecli.ReadSpec[repoListInput, notificationListOutput]{
 			ID:      "notification.repo.list",
 			Summary: "List notifications for a repo",
 			Path:    []string{"notification", "repo", "list"},
@@ -195,14 +260,21 @@ func SurfaceDeclarations() []surface.Declaration {
 					IDs:           surfacecli.StringOption(values.Options, "ids"),
 					Page:          surfacecli.IntOption(values.Options, "page"),
 					PerPage:       surfacecli.IntOption(values.Options, "per-page"),
+					Fields:        strings.TrimSpace(surfacecli.StringOption(values.Options, "fields")),
 				}, nil
 			},
-			Handler: func(input repoListInput, execCtx surface.ExecutionContext) (*response.UserNotificationList, error) {
-				client, err := cmdruntime.GetClient(execCtx.ContextOrBackground())
-				if err != nil {
-					return nil, err
+			Validate: func(input repoListInput) error {
+				if err := surfacecli.ValidatePagination(input.Page, input.PerPage); err != nil {
+					return err
 				}
-				result, err := client.ListRepoNotifications(input.Owner, input.Repo, api.ListRepoNotificationsOptions{
+				return validateNotificationFields(input.Fields)
+			},
+			Handler: func(input repoListInput, execCtx surface.ExecutionContext) (notificationListOutput, error) {
+				owner, repo, client, err := cmdruntime.ResolveOwnerRepoClient(execCtx.ContextOrBackground(), input.Owner, input.Repo)
+				if err != nil {
+					return notificationListOutput{}, err
+				}
+				result, err := client.ListRepoNotifications(owner, repo, api.ListRepoNotificationsOptions{
 					Unread:        optionalTrue(input.Unread),
 					Participating: optionalTrue(input.Participating),
 					Type:          input.Type,
@@ -213,11 +285,12 @@ func SurfaceDeclarations() []surface.Declaration {
 					PerPage:       input.PerPage,
 				})
 				if err != nil {
-					return nil, fmt.Errorf("failed to list repo notifications: %w", err)
+					return notificationListOutput{}, fmt.Errorf("failed to list repo notifications: %w", err)
 				}
-				return result, nil
+				return buildNotificationListOutput(result, input.Fields)
 			},
-			RenderText: func(result *response.UserNotificationList, context surface.CLITextContext) error {
+			RenderText: func(output notificationListOutput, context surface.CLITextContext) error {
+				result := output.Result
 				return renderCountedList(context.Writer, "notifications", result.TotalCount, result.List, func(n response.UserNotification) string {
 					return fmt.Sprintf("#%d %s%s - %s", n.ID, n.Subject.Title, unreadBadge(n.Unread), n.Repository.FullName)
 				})
@@ -238,15 +311,18 @@ func SurfaceDeclarations() []surface.Declaration {
 					IDs:   surfacecli.StringOption(values.Options, "ids"),
 				}, nil
 			},
+			Validate: func(input repoMarkReadInput) error {
+				return cmdruntime.ValidateExplicitOwnerRepo(input.Owner, input.Repo)
+			},
 			PlanSummary: func(input repoMarkReadInput) string {
-				return fmt.Sprintf("Mark notifications as read for %s/%s", input.Owner, input.Repo)
+				return fmt.Sprintf("Mark notifications as read for %s", cmdruntime.FormatRepoTarget(input.Owner, input.Repo))
 			},
 			Execute: func(input repoMarkReadInput, execCtx surface.ExecutionContext) (surfacecli.ActionResult, error) {
-				client, err := cmdruntime.GetClient(execCtx.ContextOrBackground())
+				owner, repo, client, err := cmdruntime.ResolveOwnerRepoClient(execCtx.ContextOrBackground(), input.Owner, input.Repo)
 				if err != nil {
 					return surfacecli.ActionResult{}, err
 				}
-				err = client.MarkRepoNotificationsRead(input.Owner, input.Repo, api.MarkNotificationsReadOptions{
+				err = client.MarkRepoNotificationsRead(owner, repo, api.MarkNotificationsReadOptions{
 					IDs: input.IDs,
 				})
 				if err != nil {
@@ -256,7 +332,7 @@ func SurfaceDeclarations() []surface.Declaration {
 			},
 			RenderText: surfacecli.RenderMessageText,
 		}),
-		surfacecli.DefineReadCommand(surfacecli.ReadSpec[threadListInput, *response.UserNotificationList]{
+		surfacecli.DefineReadCommand(surfacecli.ReadSpec[threadListInput, notificationListOutput]{
 			ID:      "notification.thread.list",
 			Summary: "List all notifications",
 			Path:    []string{"notification", "thread", "list"},
@@ -271,12 +347,19 @@ func SurfaceDeclarations() []surface.Declaration {
 					IDs:           surfacecli.StringOption(values.Options, "ids"),
 					Page:          surfacecli.IntOption(values.Options, "page"),
 					PerPage:       surfacecli.IntOption(values.Options, "per-page"),
+					Fields:        strings.TrimSpace(surfacecli.StringOption(values.Options, "fields")),
 				}, nil
 			},
-			Handler: func(input threadListInput, execCtx surface.ExecutionContext) (*response.UserNotificationList, error) {
+			Validate: func(input threadListInput) error {
+				if err := surfacecli.ValidatePagination(input.Page, input.PerPage); err != nil {
+					return err
+				}
+				return validateNotificationFields(input.Fields)
+			},
+			Handler: func(input threadListInput, execCtx surface.ExecutionContext) (notificationListOutput, error) {
 				client, err := cmdruntime.GetClient(execCtx.ContextOrBackground())
 				if err != nil {
-					return nil, err
+					return notificationListOutput{}, err
 				}
 				result, err := client.ListNotifications(api.ListNotificationsOptions{
 					Unread:        optionalTrue(input.Unread),
@@ -289,11 +372,12 @@ func SurfaceDeclarations() []surface.Declaration {
 					PerPage:       input.PerPage,
 				})
 				if err != nil {
-					return nil, fmt.Errorf("failed to list notifications: %w", err)
+					return notificationListOutput{}, fmt.Errorf("failed to list notifications: %w", err)
 				}
-				return result, nil
+				return buildNotificationListOutput(result, input.Fields)
 			},
-			RenderText: func(result *response.UserNotificationList, context surface.CLITextContext) error {
+			RenderText: func(output notificationListOutput, context surface.CLITextContext) error {
+				result := output.Result
 				return renderCountedList(context.Writer, "notifications", result.TotalCount, result.List, func(n response.UserNotification) string {
 					return fmt.Sprintf("#%d %s%s", n.ID, n.Subject.Title, unreadBadge(n.Unread))
 				})

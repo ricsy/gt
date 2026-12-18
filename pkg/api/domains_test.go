@@ -309,3 +309,287 @@ func TestBuildSearchQueryAddsQuestionMark(t *testing.T) {
 		t.Fatalf("buildSearchQuery() = %q, want %q", got, "?page=1&per_page=1&q=gt")
 	}
 }
+
+func TestClient_ResolveAndUnresolvePRComment(t *testing.T) {
+	cases := []struct {
+		name     string
+		wantPath string
+		resolved bool
+		call     func(*Client) (*response.PullRequestComment, error)
+	}{
+		{
+			name:     "resolve",
+			wantPath: "/api/v5/repos/owner/repo/pulls/comments/99/resolve",
+			resolved: true,
+			call:     func(c *Client) (*response.PullRequestComment, error) { return c.ResolvePRComment("owner", "repo", 99) },
+		},
+		{
+			name:     "unresolve",
+			wantPath: "/api/v5/repos/owner/repo/pulls/comments/99/unresolve",
+			resolved: false,
+			call: func(c *Client) (*response.PullRequestComment, error) {
+				return c.UnresolvePRComment("owner", "repo", 99)
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			client := NewClient("gitee.com", "test-token")
+			client.HTTPClient = &http.Client{
+				Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+					if req.Method != http.MethodPut || req.URL.Path != tc.wantPath {
+						t.Fatalf("got %s %s, want PUT %s", req.Method, req.URL.Path, tc.wantPath)
+					}
+					payload, _ := json.Marshal(map[string]any{
+						"id":               99,
+						"body":             "diff note",
+						"comment_type":     "diff_comment",
+						"diff_position_id": 42,
+						"resolved":         tc.resolved,
+					})
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Body:       io.NopCloser(strings.NewReader(string(payload))),
+						Header:     make(http.Header),
+						Request:    req,
+					}, nil
+				}),
+			}
+
+			comment, err := tc.call(client)
+			if err != nil {
+				t.Fatalf("call error = %v", err)
+			}
+			if comment.Resolved == nil || *comment.Resolved != tc.resolved {
+				t.Fatalf("comment.Resolved = %v, want %v", comment.Resolved, tc.resolved)
+			}
+			if comment.DiffPositionID == nil || *comment.DiffPositionID != 42 || comment.CommentType != "diff_comment" {
+				t.Fatalf("unexpected comment metadata: %+v", comment)
+			}
+		})
+	}
+}
+
+func TestClient_ListPRCommentsWithOptionsEncodesResolvedPointer(t *testing.T) {
+	resolvedFalse := false
+	resolvedTrue := true
+	cases := []struct {
+		name         string
+		opts         ListPRCommentsOptions
+		wantResolved string
+		wantPresent  bool
+	}{
+		{name: "omitted", opts: ListPRCommentsOptions{Direction: "desc"}, wantPresent: false},
+		{name: "false", opts: ListPRCommentsOptions{Resolved: &resolvedFalse, Page: 2}, wantResolved: "false", wantPresent: true},
+		{name: "true", opts: ListPRCommentsOptions{Resolved: &resolvedTrue, CommentType: "diff_comment"}, wantResolved: "true", wantPresent: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			client := NewClient("gitee.com", "test-token")
+			client.HTTPClient = &http.Client{
+				Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+					if req.Method != http.MethodGet || req.URL.Path != "/api/v5/repos/owner/repo/pulls/7/comments" {
+						t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
+					}
+					q := req.URL.Query()
+					if got := q.Has("resolved"); got != tc.wantPresent {
+						t.Fatalf("query Has(resolved) = %v, want %v (raw=%q)", got, tc.wantPresent, req.URL.RawQuery)
+					}
+					if tc.wantPresent && q.Get("resolved") != tc.wantResolved {
+						t.Fatalf("query resolved = %q, want %q", q.Get("resolved"), tc.wantResolved)
+					}
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Body:       io.NopCloser(strings.NewReader(`[]`)),
+						Header:     make(http.Header),
+						Request:    req,
+					}, nil
+				}),
+			}
+
+			if _, err := client.ListPRCommentsWithOptions("owner", "repo", 7, tc.opts); err != nil {
+				t.Fatalf("ListPRCommentsWithOptions() error = %v", err)
+			}
+		})
+	}
+}
+
+func TestClient_IssueParentIDSerialization(t *testing.T) {
+	var seenBodies []string
+	client := NewClient("gitee.com", "test-token")
+	client.HTTPClient = &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			raw, err := io.ReadAll(req.Body)
+			if err != nil {
+				t.Fatalf("read body: %v", err)
+			}
+			seenBodies = append(seenBodies, string(raw))
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader(`{"number":"I1","parent_id":123}`)),
+				Header:     make(http.Header),
+				Request:    req,
+			}, nil
+		}),
+	}
+
+	if _, err := client.CreateIssueWithRequest("gitee", "demo", CreateIssueRequest{Title: "child", ParentID: 123}); err != nil {
+		t.Fatalf("CreateIssueWithRequest() error = %v", err)
+	}
+	if _, err := client.UpdateIssue("gitee", "demo", "I1", UpdateIssueRequest{ParentID: 456}); err != nil {
+		t.Fatalf("UpdateIssue() error = %v", err)
+	}
+	if len(seenBodies) != 2 || !strings.Contains(seenBodies[0], `"parent_id":123`) || !strings.Contains(seenBodies[1], `"parent_id":456`) {
+		t.Fatalf("unexpected serialized bodies: %v", seenBodies)
+	}
+}
+
+func TestClient_MigratedQueryEndpoints(t *testing.T) {
+	unread := true
+	cases := []struct {
+		name      string
+		wantPath  string
+		wantQuery string
+		respJSON  string
+		call      func(*Client) error
+	}{
+		{
+			name:      "notification-count",
+			wantPath:  "/api/v5/notifications/count",
+			wantQuery: "unread=true",
+			respJSON:  `{"total_count":1,"notification_count":1,"message_count":0}`,
+			call: func(c *Client) error {
+				_, err := c.GetNotificationCount(&unread)
+				return err
+			},
+		},
+		{
+			name:      "repo-events",
+			wantPath:  "/api/v5/repos/gitee/demo/events",
+			wantQuery: "page=2&per_page=10",
+			respJSON:  `[]`,
+			call: func(c *Client) error {
+				_, err := c.ListRepoEvents("gitee", "demo", ListActivityOptions{Page: 2, PerPage: 10})
+				return err
+			},
+		},
+		{
+			name:      "namespaces",
+			wantPath:  "/api/v5/user/namespaces",
+			wantQuery: "mode=project&page=1&per_page=5",
+			respJSON:  `[]`,
+			call: func(c *Client) error {
+				_, err := c.ListNamespaces(ListNamespacesOptions{Mode: "project", Page: 1, PerPage: 5})
+				return err
+			},
+		},
+		{
+			name:      "namespace-get",
+			wantPath:  "/api/v5/user/namespace",
+			wantQuery: "path=gitee",
+			respJSON:  `{"id":1,"path":"gitee"}`,
+			call: func(c *Client) error {
+				_, err := c.GetNamespace("gitee")
+				return err
+			},
+		},
+		{
+			name:      "user-followers",
+			wantPath:  "/api/v5/users/alice/followers",
+			wantQuery: "page=1&per_page=20",
+			respJSON:  `[]`,
+			call: func(c *Client) error {
+				_, err := c.ListUserFollowers("alice", ListUsersOptions{Page: 1, PerPage: 20})
+				return err
+			},
+		},
+		{
+			name:      "repo-subscribers",
+			wantPath:  "/api/v5/repos/gitee/demo/subscribers",
+			wantQuery: "page=3&per_page=15",
+			respJSON:  `[]`,
+			call: func(c *Client) error {
+				_, err := c.ListSubscribers("gitee", "demo", ListActivityOptions{Page: 3, PerPage: 15})
+				return err
+			},
+		},
+		{
+			name:      "issues-percent-encoded-query",
+			wantPath:  "/api/v5/repos/gitee/demo/issues",
+			wantQuery: "labels=bug%2Chelp+wanted&q=100%25+pass&since=2026-06-11T00%3A00%3A00Z",
+			respJSON:  `[]`,
+			call: func(c *Client) error {
+				_, err := c.ListIssues("gitee", "demo", ListIssuesOptions{
+					Labels: "bug,help wanted",
+					Q:      "100% pass",
+					Since:  "2026-06-11T00:00:00Z",
+				})
+				return err
+			},
+		},
+		{
+			name:      "namespace-slash-encoded",
+			wantPath:  "/api/v5/user/namespace",
+			wantQuery: "path=gitee%2Fsub-group",
+			respJSON:  `{"id":2,"path":"gitee/sub-group"}`,
+			call: func(c *Client) error {
+				_, err := c.GetNamespace("gitee/sub-group")
+				return err
+			},
+		},
+		{
+			name:      "enterprise-prs-percent-encoded",
+			wantPath:  "/api/v5/enterprise/ent/pull_requests",
+			wantQuery: "head=user%3Afeature&labels=bug%2Chelp+wanted&since=2026-06-11T00%3A00%3A00Z",
+			respJSON:  `[]`,
+			call: func(c *Client) error {
+				_, err := c.ListEnterprisePullRequests("ent", ListEnterprisePullRequestsOptions{
+					Head:   "user:feature",
+					Labels: "bug,help wanted",
+					Since:  "2026-06-11T00:00:00Z",
+				})
+				return err
+			},
+		},
+		{
+			name:      "merge-prebuild-and-body-query-without-double-question-mark",
+			wantPath:  "/api/v5/repos/owner/repo/pulls/7/comments",
+			wantQuery: "extra=a%2Fb&comment_type=diff_comment&page=2",
+			respJSON:  `[]`,
+			call: func(c *Client) error {
+				var comments []response.PullRequestComment
+				return c.doFromEndpointWithQuery(
+					PRComments.List,
+					[]interface{}{"owner", "repo", 7},
+					"?extra=a%2Fb",
+					ListPRCommentsOptions{CommentType: "diff_comment", Page: 2},
+					&comments,
+				)
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			client := NewClient("gitee.com", "test-token")
+			client.HTTPClient = &http.Client{
+				Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+					if req.Method != http.MethodGet || req.URL.Path != tc.wantPath || req.URL.RawQuery != tc.wantQuery {
+						t.Fatalf("got %s %s?%s, want GET %s?%s", req.Method, req.URL.Path, req.URL.RawQuery, tc.wantPath, tc.wantQuery)
+					}
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Body:       io.NopCloser(strings.NewReader(tc.respJSON)),
+						Header:     make(http.Header),
+						Request:    req,
+					}, nil
+				}),
+			}
+			if err := tc.call(client); err != nil {
+				t.Fatalf("call error = %v", err)
+			}
+		})
+	}
+}

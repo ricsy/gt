@@ -38,6 +38,9 @@ type UpdatePRRequest = response.UpdatePRRequest
 // ListPRsOptions is an alias for response.ListPRsOptions
 type ListPRsOptions = response.ListPRsOptions
 
+// ListPRCommentsOptions is an alias for response.ListPRCommentsOptions
+type ListPRCommentsOptions = response.ListPRCommentsOptions
+
 // ListPRs lists pull requests in a repository
 func (c *Client) ListPRs(owner, repo string, opts ListPRsOptions) ([]PullRequest, error) {
 	path := PRs.List.Build(owner, repo)
@@ -141,8 +144,13 @@ func (c *Client) CreatePRComment(owner, repo string, number int, body string) er
 
 // ListPRComments lists comments on a pull request
 func (c *Client) ListPRComments(owner, repo string, number int) ([]response.PullRequestComment, error) {
+	return c.ListPRCommentsWithOptions(owner, repo, number, ListPRCommentsOptions{})
+}
+
+// ListPRCommentsWithOptions lists comments on a pull request with query filters.
+func (c *Client) ListPRCommentsWithOptions(owner, repo string, number int, opts ListPRCommentsOptions) ([]response.PullRequestComment, error) {
 	var comments []response.PullRequestComment
-	err := c.DoFromEndpoint(PRComments.List, []interface{}{owner, repo, number}, nil, &comments)
+	err := c.DoFromEndpoint(PRComments.List, []interface{}{owner, repo, number}, opts, &comments)
 	if err != nil {
 		return nil, err
 	}
@@ -153,6 +161,26 @@ func (c *Client) ListPRComments(owner, repo string, number int) ([]response.Pull
 func (c *Client) GetPRComment(owner, repo string, _, commentID int) (*response.PullRequestComment, error) {
 	var comment response.PullRequestComment
 	err := c.DoFromEndpoint(PRComments.Get, []interface{}{owner, repo, commentID}, nil, &comment)
+	if err != nil {
+		return nil, err
+	}
+	return &comment, nil
+}
+
+// ResolvePRComment marks a pull request diff comment as resolved.
+func (c *Client) ResolvePRComment(owner, repo string, commentID int) (*response.PullRequestComment, error) {
+	var comment response.PullRequestComment
+	err := c.DoFromEndpoint(PRComments.Resolve, []interface{}{owner, repo, commentID}, nil, &comment)
+	if err != nil {
+		return nil, err
+	}
+	return &comment, nil
+}
+
+// UnresolvePRComment marks a pull request diff comment as unresolved.
+func (c *Client) UnresolvePRComment(owner, repo string, commentID int) (*response.PullRequestComment, error) {
+	var comment response.PullRequestComment
+	err := c.DoFromEndpoint(PRComments.Unresolve, []interface{}{owner, repo, commentID}, nil, &comment)
 	if err != nil {
 		return nil, err
 	}

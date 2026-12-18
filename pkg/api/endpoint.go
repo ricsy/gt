@@ -39,6 +39,8 @@ type EndpointGroup struct {
 	Review                  Endpoint
 	Test                    Endpoint
 	Merge                   Endpoint
+	Resolve                 Endpoint
+	Unresolve               Endpoint
 	Comment                 Endpoint
 	SearchRepos             Endpoint
 	SearchIssues            Endpoint
@@ -172,9 +174,11 @@ var PRs = EndpointGroup{
 
 // PRComments PR comment endpoints
 var PRComments = EndpointGroup{
-	List:   Endpoint{GET, "/repos/%s/%s/pulls/%d/comments"},
-	Get:    Endpoint{GET, "/repos/%s/%s/pulls/comments/%d"},
-	Create: Endpoint{POST, "/repos/%s/%s/pulls/%d/comments"},
+	List:      Endpoint{GET, "/repos/%s/%s/pulls/%d/comments"},
+	Get:       Endpoint{GET, "/repos/%s/%s/pulls/comments/%d"},
+	Create:    Endpoint{POST, "/repos/%s/%s/pulls/%d/comments"},
+	Resolve:   Endpoint{PUT, "/repos/%s/%s/pulls/comments/%d/resolve"},
+	Unresolve: Endpoint{PUT, "/repos/%s/%s/pulls/comments/%d/unresolve"},
 }
 
 // PRCommits PR commit endpoints

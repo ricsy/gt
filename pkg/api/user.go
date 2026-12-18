@@ -48,22 +48,12 @@ func (c *Client) UpdateAuthenticatedUser(opts UpdateUserOptions) (*User, error) 
 
 // ListFollowers lists followers for the authenticated user.
 func (c *Client) ListFollowers(opts ListUsersOptions) ([]User, error) {
-	var users []User
-	err := c.doGetWithQuery(Users.Followers.Path, buildOptionalQuery(paginationParams(opts.Page, opts.PerPage)...), &users)
-	if err != nil {
-		return nil, err
-	}
-	return users, nil
+	return c.listUsersByEndpoint(Users.Followers, nil, opts.Page, opts.PerPage)
 }
 
 // ListFollowing lists users followed by the authenticated user.
 func (c *Client) ListFollowing(opts ListUsersOptions) ([]User, error) {
-	var users []User
-	err := c.doGetWithQuery(Users.Following.Path, buildOptionalQuery(paginationParams(opts.Page, opts.PerPage)...), &users)
-	if err != nil {
-		return nil, err
-	}
-	return users, nil
+	return c.listUsersByEndpoint(Users.Following, nil, opts.Page, opts.PerPage)
 }
 
 // CheckFollowing checks whether the authenticated user follows username.
@@ -84,7 +74,8 @@ func (c *Client) UnfollowUser(username string) error {
 // ListSSHKeys lists SSH keys for the authenticated user.
 func (c *Client) ListSSHKeys(opts ListUsersOptions) ([]SSHKey, error) {
 	var keys []SSHKey
-	err := c.doGetWithQuery(Users.Keys.Path, buildOptionalQuery(paginationParams(opts.Page, opts.PerPage)...), &keys)
+	query := util.BuildQuery(paginationParams(opts.Page, opts.PerPage)...)
+	err := c.doFromEndpointWithQuery(Users.Keys, nil, query, nil, &keys)
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +110,7 @@ func (c *Client) DeleteSSHKey(id int64) error {
 // ListNamespaces lists namespaces for the authenticated user.
 func (c *Client) ListNamespaces(opts ListNamespacesOptions) ([]Namespace, error) {
 	var namespaces []Namespace
-	err := c.doGetWithQuery(Users.Namespaces.Path, buildNamespacesQuery(opts), &namespaces)
+	err := c.doFromEndpointWithQuery(Users.Namespaces, nil, buildNamespacesQuery(opts), nil, &namespaces)
 	if err != nil {
 		return nil, err
 	}
@@ -129,8 +120,7 @@ func (c *Client) ListNamespaces(opts ListNamespacesOptions) ([]Namespace, error)
 // GetNamespace gets a namespace by path for the authenticated user.
 func (c *Client) GetNamespace(path string) (*Namespace, error) {
 	var namespace Namespace
-	query := "?" + util.BuildQuery("path", path)
-	err := c.Do("GET", Users.Namespace.Path+query, nil, &namespace)
+	err := c.doFromEndpointWithQuery(Users.Namespace, nil, util.BuildQuery("path", path), nil, &namespace)
 	if err != nil {
 		return nil, err
 	}
@@ -149,14 +139,12 @@ func (c *Client) GetUser(username string) (*response.UserInfo, error) {
 
 // ListUserFollowers lists followers for username.
 func (c *Client) ListUserFollowers(username string, opts ListUsersOptions) ([]User, error) {
-	path := PublicUsers.Followers.Build(username)
-	return c.listUsersByPath(path, opts.Page, opts.PerPage)
+	return c.listUsersByEndpoint(PublicUsers.Followers, []interface{}{username}, opts.Page, opts.PerPage)
 }
 
 // ListUserFollowing lists users followed by username.
 func (c *Client) ListUserFollowing(username string, opts ListUsersOptions) ([]User, error) {
-	path := PublicUsers.Following.Build(username)
-	return c.listUsersByPath(path, opts.Page, opts.PerPage)
+	return c.listUsersByEndpoint(PublicUsers.Following, []interface{}{username}, opts.Page, opts.PerPage)
 }
 
 // CheckUserFollowing checks whether username follows targetUser.
@@ -167,17 +155,18 @@ func (c *Client) CheckUserFollowing(username, targetUser string) error {
 // ListUserSSHKeys lists public SSH keys for username.
 func (c *Client) ListUserSSHKeys(username string, opts ListUsersOptions) ([]response.SSHKeyBasic, error) {
 	var keys []response.SSHKeyBasic
-	path := PublicUsers.Keys.Build(username)
-	err := c.doGetWithQuery(path, buildOptionalQuery(paginationParams(opts.Page, opts.PerPage)...), &keys)
+	query := util.BuildQuery(paginationParams(opts.Page, opts.PerPage)...)
+	err := c.doFromEndpointWithQuery(PublicUsers.Keys, []interface{}{username}, query, nil, &keys)
 	if err != nil {
 		return nil, err
 	}
 	return keys, nil
 }
 
-func (c *Client) listUsersByPath(path string, page, perPage int) ([]User, error) {
+func (c *Client) listUsersByEndpoint(endpoint Endpoint, pathArgs []interface{}, page, perPage int) ([]User, error) {
 	var users []User
-	err := c.doGetWithQuery(path, buildOptionalQuery(paginationParams(page, perPage)...), &users)
+	query := util.BuildQuery(paginationParams(page, perPage)...)
+	err := c.doFromEndpointWithQuery(endpoint, pathArgs, query, nil, &users)
 	if err != nil {
 		return nil, err
 	}
@@ -190,7 +179,7 @@ func buildNamespacesQuery(opts ListNamespacesOptions) string {
 		params = append(params, "mode", opts.Mode)
 	}
 	params = append(params, paginationParams(opts.Page, opts.PerPage)...)
-	return buildOptionalQuery(params...)
+	return util.BuildQuery(params...)
 }
 
 // ListEmails lists all emails for the authenticated user

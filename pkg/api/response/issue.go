@@ -134,6 +134,7 @@ type CreateIssueRequest struct {
 	SecurityHole  bool   `json:"security_hole,omitempty"`
 	CVEID         string `json:"cve_id,omitempty"`
 	Branch        string `json:"branch,omitempty"`
+	ParentID      int    `json:"parent_id,omitempty"`
 }
 
 // UpdateIssueRequest is the request body for updating an issue
@@ -149,4 +150,5 @@ type UpdateIssueRequest struct {
 	Program       string  `json:"program,omitempty"`
 	SecurityHole  bool    `json:"security_hole,omitempty"`
 	Branch        string  `json:"branch,omitempty"`
+	ParentID      int     `json:"parent_id,omitempty"`
 }

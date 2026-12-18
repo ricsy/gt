@@ -7,14 +7,7 @@ import (
 )
 
 func (c *Client) doFromEndpointWithQuery(e Endpoint, pathArgs []interface{}, query string, body interface{}, response interface{}) error {
-	if query != "" {
-		e.Path += "?" + query
-	}
-	return c.DoFromEndpoint(e, pathArgs, body, response)
-}
-
-func (c *Client) doGetWithQuery(path, query string, response interface{}) error {
-	return c.Do("GET", path+query, nil, response)
+	return c.doFromEndpointContextWithQuery(c.defaultContext(), e, pathArgs, query, body, response)
 }
 
 func buildOptionalQuery(params ...string) string {

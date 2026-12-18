@@ -150,20 +150,44 @@ func (c *Client) DoFromEndpoint(e Endpoint, pathArgs []interface{}, body interfa
 	return c.DoFromEndpointContext(c.defaultContext(), e, pathArgs, body, response)
 }
 
-// DoFromEndpointContext performs an HTTP request from an Endpoint bound to ctx.
+// DoFromEndpointContext performs an HTTP request bound to ctx.
 func (c *Client) DoFromEndpointContext(ctx context.Context, e Endpoint, pathArgs []interface{}, body interface{}, response interface{}) error {
+	return c.doFromEndpointContextWithQuery(ctx, e, pathArgs, "", body, response)
+}
+
+func (c *Client) doFromEndpointContextWithQuery(ctx context.Context, e Endpoint, pathArgs []interface{}, query string, body interface{}, response interface{}) error {
+	// 先完成路径模板渲染，再拼接预构建查询串，避免已 URL 编码的 %XX 被 fmt.Sprintf 破坏。
 	path := e.Build(pathArgs...)
+	bodyQuery := ""
 	if e.Method == GET && body != nil {
-		query, err := buildQueryFromRequest(body)
+		var err error
+		bodyQuery, err = buildQueryFromRequest(body)
 		if err != nil {
 			return err
 		}
-		if query != "" {
-			path += "?" + query
-		}
 		body = nil
 	}
+
+	if combinedQuery := joinQueries(query, bodyQuery); combinedQuery != "" {
+		if strings.Contains(path, "?") {
+			path += "&" + combinedQuery
+		} else {
+			path += "?" + combinedQuery
+		}
+	}
+
 	return c.DoContext(ctx, string(e.Method), path, body, response)
+}
+
+func joinQueries(parts ...string) string {
+	var nonEmpty []string
+	for _, part := range parts {
+		trimmed := strings.TrimPrefix(strings.TrimSpace(part), "?")
+		if trimmed != "" {
+			nonEmpty = append(nonEmpty, trimmed)
+		}
+	}
+	return strings.Join(nonEmpty, "&")
 }
 
 // buildQueryFromRequest 将 GET 请求的结构化参数编码为查询字符串，避免被错误发送为请求体。
@@ -175,7 +199,7 @@ func buildQueryFromRequest(body interface{}) (string, error) {
 	return values.Encode(), nil
 }
 
-// appendQueryValues 递归展开结构体和指针字段，仅编码非零值。
+// appendQueryValues 展开结构体字段为查询参数：省略 nil 指针与带 omitempty 的非指针零值，保留显式传入的非 nil 指针零值。
 func appendQueryValues(values url.Values, value reflect.Value) error {
 	if !value.IsValid() {
 		return nil
@@ -205,14 +229,16 @@ func appendQueryValues(values url.Values, value reflect.Value) error {
 			continue
 		}
 
+		wasPointer := false
 		if field.Kind() == reflect.Pointer {
 			if field.IsNil() {
 				continue
 			}
+			wasPointer = true
 			field = field.Elem()
 		}
 
-		if omitEmpty && field.IsZero() {
+		if !wasPointer && omitEmpty && field.IsZero() {
 			continue
 		}
 

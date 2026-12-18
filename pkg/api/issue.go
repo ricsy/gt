@@ -47,13 +47,8 @@ type UpdateIssueRequest = response.UpdateIssueRequest
 
 // ListIssues lists issues in a repository
 func (c *Client) ListIssues(owner, repo string, opts ListIssuesOptions) ([]Issue, error) {
-	path := Issues.List.Build(owner, repo)
-	query := buildQuery(opts)
-	if query != "" {
-		path += "?" + query
-	}
 	var issues []Issue
-	err := c.Do("GET", path, nil, &issues)
+	err := c.doFromEndpointWithQuery(Issues.List, []interface{}{owner, repo}, buildQuery(opts), nil, &issues)
 	if err != nil {
 		return nil, err
 	}
@@ -107,7 +102,12 @@ func (c *Client) GetIssue(owner, repo, number string) (*Issue, error) {
 
 // CreateIssue creates a new issue
 func (c *Client) CreateIssue(owner, repo, title, body string) (*Issue, error) {
-	req := CreateIssueRequest{Title: title, Body: body, Repo: repo}
+	return c.CreateIssueWithRequest(owner, repo, CreateIssueRequest{Title: title, Body: body})
+}
+
+// CreateIssueWithRequest creates a new issue using a typed CreateIssueRequest.
+func (c *Client) CreateIssueWithRequest(owner, repo string, req CreateIssueRequest) (*Issue, error) {
+	req.Repo = repo
 	var issue Issue
 	err := c.DoFromEndpoint(Issues.Create, []interface{}{owner}, req, &issue)
 	if err != nil {

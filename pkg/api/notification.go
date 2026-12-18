@@ -73,11 +73,11 @@ func (c *Client) MarkNotificationRead(id string) error {
 // GetNotificationCount gets notification count
 func (c *Client) GetNotificationCount(unread *bool) (*response.UserNotificationCount, error) {
 	var result response.UserNotificationCount
-	path := NotificationCount.Get.Build()
+	query := ""
 	if unread != nil {
-		path += "?" + util.BuildQuery("unread", strconv.FormatBool(*unread))
+		query = util.BuildQuery("unread", strconv.FormatBool(*unread))
 	}
-	err := c.Do(string(NotificationCount.Get.Method), path, nil, &result)
+	err := c.doFromEndpointWithQuery(NotificationCount.Get, nil, query, nil, &result)
 	if err != nil {
 		return nil, err
 	}

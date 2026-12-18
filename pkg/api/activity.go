@@ -1,6 +1,9 @@
 package api
 
-import "github.com/ricsy/gt/pkg/api/response"
+import (
+	"github.com/ricsy/gt/pkg/api/response"
+	"github.com/ricsy/gt/pkg/util"
+)
 
 // Event is an alias for response.Event.
 type Event = response.Event
@@ -11,8 +14,8 @@ type ListActivityOptions = response.ListActivityOptions
 // ListRepoEvents lists repository events.
 func (c *Client) ListRepoEvents(owner, repo string, opts ListActivityOptions) ([]Event, error) {
 	var events []Event
-	path := Activity.List.Build(owner, repo)
-	err := c.doGetWithQuery(path, buildOptionalQuery(paginationParams(opts.Page, opts.PerPage)...), &events)
+	query := util.BuildQuery(paginationParams(opts.Page, opts.PerPage)...)
+	err := c.doFromEndpointWithQuery(Activity.List, []interface{}{owner, repo}, query, nil, &events)
 	if err != nil {
 		return nil, err
 	}
@@ -22,8 +25,8 @@ func (c *Client) ListRepoEvents(owner, repo string, opts ListActivityOptions) ([
 // ListNetworkEvents lists public repository network events.
 func (c *Client) ListNetworkEvents(owner, repo string, opts ListActivityOptions) ([]Event, error) {
 	var events []Event
-	path := Activity.NetworkEvents.Build(owner, repo)
-	err := c.doGetWithQuery(path, buildOptionalQuery(paginationParams(opts.Page, opts.PerPage)...), &events)
+	query := util.BuildQuery(paginationParams(opts.Page, opts.PerPage)...)
+	err := c.doFromEndpointWithQuery(Activity.NetworkEvents, []interface{}{owner, repo}, query, nil, &events)
 	if err != nil {
 		return nil, err
 	}
@@ -33,8 +36,8 @@ func (c *Client) ListNetworkEvents(owner, repo string, opts ListActivityOptions)
 // ListOrgEvents lists organization public events.
 func (c *Client) ListOrgEvents(org string, opts ListActivityOptions) ([]Event, error) {
 	var events []Event
-	path := Activity.OrgEvents.Build(org)
-	err := c.doGetWithQuery(path, buildOptionalQuery(paginationParams(opts.Page, opts.PerPage)...), &events)
+	query := util.BuildQuery(paginationParams(opts.Page, opts.PerPage)...)
+	err := c.doFromEndpointWithQuery(Activity.OrgEvents, []interface{}{org}, query, nil, &events)
 	if err != nil {
 		return nil, err
 	}
@@ -48,8 +51,8 @@ func (c *Client) ListUserEvents(username string, publicOnly bool, opts ListActiv
 	if publicOnly {
 		endpoint = Activity.PublicEvents
 	}
-	path := endpoint.Build(username)
-	err := c.doGetWithQuery(path, buildOptionalQuery(paginationParams(opts.Page, opts.PerPage)...), &events)
+	query := util.BuildQuery(paginationParams(opts.Page, opts.PerPage)...)
+	err := c.doFromEndpointWithQuery(endpoint, []interface{}{username}, query, nil, &events)
 	if err != nil {
 		return nil, err
 	}
@@ -63,8 +66,8 @@ func (c *Client) ListUserReceivedEvents(username string, publicOnly bool, opts L
 	if publicOnly {
 		endpoint = Activity.ReceivedPublicEvents
 	}
-	path := endpoint.Build(username)
-	err := c.doGetWithQuery(path, buildOptionalQuery(paginationParams(opts.Page, opts.PerPage)...), &events)
+	query := util.BuildQuery(paginationParams(opts.Page, opts.PerPage)...)
+	err := c.doFromEndpointWithQuery(endpoint, []interface{}{username}, query, nil, &events)
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +77,8 @@ func (c *Client) ListUserReceivedEvents(username string, publicOnly bool, opts L
 // ListSubscriptions lists repositories watched by the authenticated user.
 func (c *Client) ListSubscriptions(opts ListActivityOptions) ([]Repository, error) {
 	var repos []Repository
-	err := c.doGetWithQuery(Activity.Subscriptions.Path, buildOptionalQuery(paginationParams(opts.Page, opts.PerPage)...), &repos)
+	query := util.BuildQuery(paginationParams(opts.Page, opts.PerPage)...)
+	err := c.doFromEndpointWithQuery(Activity.Subscriptions, nil, query, nil, &repos)
 	if err != nil {
 		return nil, err
 	}
@@ -84,8 +88,8 @@ func (c *Client) ListSubscriptions(opts ListActivityOptions) ([]Repository, erro
 // ListUserSubscriptions lists repositories watched by a user.
 func (c *Client) ListUserSubscriptions(username string, opts ListActivityOptions) ([]Repository, error) {
 	var repos []Repository
-	path := Activity.Get.Build(username)
-	err := c.doGetWithQuery(path, buildOptionalQuery(paginationParams(opts.Page, opts.PerPage)...), &repos)
+	query := util.BuildQuery(paginationParams(opts.Page, opts.PerPage)...)
+	err := c.doFromEndpointWithQuery(Activity.Get, []interface{}{username}, query, nil, &repos)
 	if err != nil {
 		return nil, err
 	}
@@ -110,6 +114,5 @@ func (c *Client) UnwatchRepo(owner, repo string) error {
 
 // ListSubscribers lists users watching a repository.
 func (c *Client) ListSubscribers(owner, repo string, opts ListActivityOptions) ([]User, error) {
-	path := Activity.Subscribers.Build(owner, repo)
-	return c.listUsersByPath(path, opts.Page, opts.PerPage)
+	return c.listUsersByEndpoint(Activity.Subscribers, []interface{}{owner, repo}, opts.Page, opts.PerPage)
 }

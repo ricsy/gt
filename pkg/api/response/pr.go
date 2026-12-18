@@ -120,10 +120,11 @@ type UpdatePRRequest struct {
 
 // ListPRCommentsOptions contains the optional parameters for ListPRComments
 type ListPRCommentsOptions struct {
-	Direction   string // asc, desc
-	CommentType string // diff_comment, pr_comment
-	Page        int
-	PerPage     int
+	Direction   string `json:"direction,omitempty"`    // asc, desc
+	CommentType string `json:"comment_type,omitempty"` // diff_comment, pr_comment
+	Resolved    *bool  `json:"resolved,omitempty"`     // true, false (diff comments only)
+	Page        int    `json:"page,omitempty"`
+	PerPage     int    `json:"per_page,omitempty"`
 }
 
 // ListPRsOptions contains the optional parameters for ListPRs
@@ -146,9 +147,12 @@ type ListPRsOptions struct {
 // PullRequestComment represents a comment on a pull request
 type PullRequestComment struct {
 	BasicComment
-	Position int    `json:"position,omitempty"`
-	Line     int    `json:"line,omitempty"`
-	TreeID   string `json:"tree_id,omitempty"`
+	Position       int    `json:"position,omitempty"`
+	Line           int    `json:"line,omitempty"`
+	TreeID         string `json:"tree_id,omitempty"`
+	CommentType    string `json:"comment_type,omitempty"`
+	DiffPositionID *int64 `json:"diff_position_id,omitempty"`
+	Resolved       *bool  `json:"resolved,omitempty"`
 }
 
 // PullRequestCommit represents a commit in a pull request

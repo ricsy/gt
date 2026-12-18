@@ -30,6 +30,7 @@ func LoadEnvFile(path string) error {
 	defer func() { _ = file.Close() }()
 
 	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for lineNo := 1; scanner.Scan(); lineNo++ {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -51,7 +52,9 @@ func LoadEnvFile(path string) error {
 		}
 
 		if len(value) >= 2 {
-			if unquoted, err := strconv.Unquote(value); err == nil {
+			if strings.HasPrefix(value, "'") && strings.HasSuffix(value, "'") {
+				value = value[1 : len(value)-1]
+			} else if unquoted, err := strconv.Unquote(value); err == nil {
 				value = unquoted
 			}
 		}

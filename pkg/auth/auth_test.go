@@ -426,3 +426,113 @@ func TestAuthCredentialsAndIsolationContract(t *testing.T) {
 		}
 	})
 }
+
+func TestGetAuthWithSource(t *testing.T) {
+	host := "auth-source-test.example.com"
+	_ = Logout(host)
+	t.Cleanup(func() { _ = Logout(host) })
+
+	// 未登录且无环境变量时返回 ErrNotLoggedIn
+	t.Setenv("GITEE_TOKEN", "")
+	if _, _, err := GetAuthWithSource(host); err != ErrNotLoggedIn {
+		t.Fatalf("GetAuthWithSource(unauthenticated) error = %v, want ErrNotLoggedIn", err)
+	}
+
+	// 仅环境变量时返回 env 来源且 User 为空
+	t.Setenv("GITEE_TOKEN", "env-only-token")
+	got, source, err := GetAuthWithSource(host)
+	if err != nil {
+		t.Fatalf("GetAuthWithSource(env-only) error = %v", err)
+	}
+	if source != "env" || got.Token != "env-only-token" || got.User != "" {
+		t.Fatalf("GetAuthWithSource(env-only) = (%+v, %q), want ({Token:env-only-token User:}, env)", got, source)
+	}
+
+	// 登录后：无环境变量返回 stored
+	t.Setenv("GITEE_TOKEN", "")
+	if err := Login(host, "stored-tok", "alice"); err != nil {
+		t.Fatalf("Login() error = %v", err)
+	}
+	got, source, err = GetAuthWithSource(host)
+	if err != nil {
+		t.Fatalf("GetAuthWithSource(stored) error = %v", err)
+	}
+	if source != "stored" || got.Token != "stored-tok" || got.User != "alice" {
+		t.Fatalf("GetAuthWithSource(stored) = (%+v, %q), want ({Token:stored-tok User:alice}, stored)", got, source)
+	}
+
+	// 登录后叠加 GITEE_TOKEN：返回 env 并带出 hosts.yml 同主机 User
+	t.Setenv("GITEE_TOKEN", "env-override-tok")
+	got, source, err = GetAuthWithSource(host)
+	if err != nil {
+		t.Fatalf("GetAuthWithSource(env+stored) error = %v", err)
+	}
+	if source != "env" || got.Token != "env-override-tok" || got.User != "" {
+		t.Fatalf("GetAuthWithSource(env+stored) = (%+v, %q), want ({Token:env-override-tok User:\"\"}, env)", got, source)
+	}
+
+	t.Setenv("GITEE_TOKEN", "   ")
+	gotBlankEnv, blankSrc, err := GetAuthWithSource(host)
+	if err != nil {
+		t.Fatalf("GetAuthWithSource(blank env) error = %v", err)
+	}
+	if blankSrc != "stored" || gotBlankEnv.User != "alice" {
+		t.Fatalf("GetAuthWithSource(blank env) = (%+v, %q), want stored alice", gotBlankEnv, blankSrc)
+	}
+}
+
+func TestLoginAndLogoutInvalidateCacheOnSaveFailure(t *testing.T) {
+	prevDir := config.Dir()
+	tmpDir := t.TempDir()
+	config.SetConfigDirFunc(func() string { return tmpDir })
+	invalidateAuthCache()
+	t.Cleanup(func() {
+		config.SetConfigDirFunc(func() string { return prevDir })
+		invalidateAuthCache()
+	})
+
+	host := "cache-invalidation.example.com"
+	if err := Login(host, "tok-a", "user-a"); err != nil {
+		t.Fatalf("initial Login() error = %v", err)
+	}
+	// 预热缓存
+	if got, err := GetAuth(host); err != nil || got.User != "user-a" {
+		t.Fatalf("GetAuth(warm) = %+v, err = %v", got, err)
+	}
+
+	// 写入损坏的 config.yml，使切换用户时 Login 在 SaveHosts 之后、LoadConfig 阶段失败
+	if err := os.WriteFile(config.File(), []byte("default_repo: [broken\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile(corrupt config) error = %v", err)
+	}
+	if err := Login(host, "tok-b", "user-b"); err == nil {
+		t.Fatal("Login(user-b with corrupt config) error = nil, want error")
+	}
+
+	// 缓存必须已被失效，重新读取时应拿到磁盘上已更新的 user-b 而不是脏缓存 user-a
+	got, err := GetAuth(host)
+	if err != nil {
+		t.Fatalf("GetAuth(after failed Login) error = %v", err)
+	}
+	if got.User != "user-b" || got.Token != "tok-b" {
+		t.Fatalf("GetAuth(after failed Login) = %+v, want user-b/tok-b (stale cache detected)", got)
+	}
+
+	// 测试 Logout 在保存失败路径也失效内存缓存：
+	// 先确保缓存已预热，再把 hosts.yml 替换为损坏文件使 Logout 失败，检查缓存已清空
+	if _, err := GetAuth(host); err != nil {
+		t.Fatalf("GetAuth(pre-logout) error = %v", err)
+	}
+	if err := os.WriteFile(config.HostsFile(), []byte("broken: [yaml\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile(corrupt hosts) error = %v", err)
+	}
+	if err := Logout(host); err == nil {
+		t.Fatal("Logout(corrupt hosts) error = nil, want error")
+	}
+
+	authCacheMu.RLock()
+	cacheAfterFailedLogout := authCache
+	authCacheMu.RUnlock()
+	if cacheAfterFailedLogout != nil {
+		t.Fatal("expected authCache to be invalidated after failed Logout")
+	}
+}

@@ -3,6 +3,7 @@ package auth
 import (
 	"errors"
 	"os"
+	"strings"
 	"sync"
 
 	"github.com/ricsy/gt/pkg/config"
@@ -13,6 +14,8 @@ var ErrNotLoggedIn = errors.New("not logged in")
 
 // Login saves authentication info for a host
 func Login(host, token, username string) error {
+	defer invalidateAuthCache()
+
 	hosts, err := config.LoadHosts()
 	if err != nil {
 		return err
@@ -49,13 +52,13 @@ func Login(host, token, username string) error {
 		}
 	}
 
-	invalidateAuthCache()
-
 	return nil
 }
 
 // Logout removes authentication info for a host
 func Logout(host string) error {
+	defer invalidateAuthCache()
+
 	hosts, err := config.LoadHosts()
 	if err != nil {
 		return err
@@ -66,8 +69,6 @@ func Logout(host string) error {
 	if err := config.SaveHosts(hosts); err != nil {
 		return err
 	}
-
-	invalidateAuthCache()
 
 	return nil
 }
@@ -89,7 +90,7 @@ func IsLoggedIn(host string) bool {
 
 // GetToken returns the token for the host
 func GetToken(host string) (string, error) {
-	if token := os.Getenv("GITEE_TOKEN"); token != "" {
+	if token := strings.TrimSpace(os.Getenv("GITEE_TOKEN")); token != "" {
 		return token, nil
 	}
 	auth, err := GetAuth(host)
@@ -99,44 +100,57 @@ func GetToken(host string) (string, error) {
 	return auth.Token, nil
 }
 
+// GetAuthWithSource 返回指定主机的认证信息及来源（"env" 或 "stored"）。
+// 当使用 GITEE_TOKEN 环境变量时，不从 hosts.yml 猜测历史用户名，避免跨账号误归因。
+func GetAuthWithSource(host string) (config.HostAuth, string, error) {
+	if token := strings.TrimSpace(os.Getenv("GITEE_TOKEN")); token != "" {
+		return config.HostAuth{Token: token}, "env", nil
+	}
+
+	stored, err := GetAuth(host)
+	if err != nil {
+		return config.HostAuth{}, "", err
+	}
+	return stored, "stored", nil
+}
+
 var (
 	authCache    map[string]config.HostAuth
 	authCacheMu  sync.RWMutex
 	authCacheErr error
 )
 
-// GetAuth returns the HostAuth for the host (cached)
-func GetAuth(host string) (config.HostAuth, error) {
+func loadCachedHosts() (map[string]config.HostAuth, error) {
 	authCacheMu.RLock()
 	if authCache != nil {
-		auth, ok := authCache[host]
+		hosts := authCache
 		authCacheMu.RUnlock()
-		if ok && auth.Token != "" {
-			return auth, nil
-		}
-		return config.HostAuth{}, ErrNotLoggedIn
+		return hosts, nil
 	}
 	authCacheMu.RUnlock()
 
-	// Load into cache
 	authCacheMu.Lock()
 	defer authCacheMu.Unlock()
 
-	// Double-check after acquiring write lock
 	if authCache != nil {
-		auth, ok := authCache[host]
-		if ok && auth.Token != "" {
-			return auth, nil
-		}
-		return config.HostAuth{}, ErrNotLoggedIn
+		return authCache, nil
 	}
 
 	authCache, authCacheErr = config.LoadHosts()
 	if authCacheErr != nil {
-		return config.HostAuth{}, authCacheErr
+		return nil, authCacheErr
+	}
+	return authCache, nil
+}
+
+// GetAuth returns the HostAuth for the host (cached)
+func GetAuth(host string) (config.HostAuth, error) {
+	hosts, err := loadCachedHosts()
+	if err != nil {
+		return config.HostAuth{}, err
 	}
 
-	auth, ok := authCache[host]
+	auth, ok := hosts[host]
 	if !ok || auth.Token == "" {
 		return config.HostAuth{}, ErrNotLoggedIn
 	}
@@ -148,5 +162,6 @@ func GetAuth(host string) (config.HostAuth, error) {
 func invalidateAuthCache() {
 	authCacheMu.Lock()
 	authCache = nil
+	authCacheErr = nil
 	authCacheMu.Unlock()
 }

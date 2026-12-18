@@ -1,9 +1,12 @@
 package config
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -193,8 +196,19 @@ func TestConfigFilesHostsAndURLsContract(t *testing.T) {
 		if err != nil {
 			t.Fatalf("LoadConfig(empty) error = %v", err)
 		}
-		if emptyCfg.DefaultRepo != "" || emptyCfg.DefaultHost != "" {
-			t.Fatalf("LoadConfig(empty) = %+v, want zero-value Config", emptyCfg)
+		if emptyCfg.DefaultRepo != "" || emptyCfg.DefaultHost != DefaultHost {
+			t.Fatalf("LoadConfig(empty) = %+v, want DefaultHost %q", emptyCfg, DefaultHost)
+		}
+
+		if err := os.WriteFile(File(), []byte("default_repo: gitee/demo\n"), 0600); err != nil {
+			t.Fatalf("WriteFile(partial) error = %v", err)
+		}
+		partialCfg, err := LoadConfig()
+		if err != nil {
+			t.Fatalf("LoadConfig(partial) error = %v", err)
+		}
+		if partialCfg.DefaultRepo != "gitee/demo" || partialCfg.DefaultHost != DefaultHost {
+			t.Fatalf("LoadConfig(partial) = %+v, want DefaultRepo gitee/demo and DefaultHost %q", partialCfg, DefaultHost)
 		}
 
 		if err := os.WriteFile(File(), []byte("default_repo: [unclosed\n"), 0600); err != nil {
@@ -272,4 +286,135 @@ func TestConfigFilesHostsAndURLsContract(t *testing.T) {
 			t.Fatalf("RepoGitSSHURL() = %q", got)
 		}
 	})
+}
+
+func TestHostAuthJSONTags(t *testing.T) {
+	full, err := json.Marshal(HostAuth{Token: "tok", User: "alice"})
+	if err != nil {
+		t.Fatalf("json.Marshal(full) error = %v", err)
+	}
+	if string(full) != `{"token":"tok","user":"alice"}` {
+		t.Fatalf("json.Marshal(full) = %s, want {\"token\":\"tok\",\"user\":\"alice\"}", full)
+	}
+
+	empty, err := json.Marshal(HostAuth{})
+	if err != nil {
+		t.Fatalf("json.Marshal(empty) error = %v", err)
+	}
+	if string(empty) != `{}` {
+		t.Fatalf("json.Marshal(empty) = %s, want {}", empty)
+	}
+}
+
+func TestValidateHost(t *testing.T) {
+	valid := []string{
+		"gitee.com",
+		"gitee.example.com",
+		"gitee.example.com:8443",
+		"localhost",
+		"localhost:3000",
+		"127.0.0.1",
+		"127.0.0.1:8080",
+		"[::1]",
+		"[::1]:8443",
+	}
+	for _, host := range valid {
+		if err := ValidateHost(host); err != nil {
+			t.Errorf("ValidateHost(%q) = %v, want nil", host, err)
+		}
+	}
+
+	invalid := []string{
+		"",
+		" ",
+		" gitee.com",
+		"gitee.com ",
+		"gitee.com\n",
+		"gitee.com\r",
+		"gitee.com\x00",
+		"https://gitee.com",
+		"http://gitee.com",
+		"user@gitee.com",
+		"gitee.com/owner",
+		"gitee.com\\owner",
+		"gitee.com?a=1",
+		"gitee.com#frag",
+		"gitee.com:0",
+		"gitee.com:70000",
+		"gitee.com:abc",
+		"gitee.com:",
+		":8080",
+		"-bad.example.com",
+		"bad-.example.com",
+		"a..b.example.com",
+		".gitee.com",
+		"gitee.com.",
+		"::1",
+		"[127.0.0.1]:8080",
+	}
+	for _, host := range invalid {
+		if err := ValidateHost(host); err == nil {
+			t.Errorf("ValidateHost(%q) = nil, want error", host)
+		}
+	}
+}
+
+func TestConcurrentSaveConfigAndSaveHosts(t *testing.T) {
+	tmpDir := t.TempDir()
+	configDirFunc = func() string { return tmpDir }
+	t.Cleanup(func() { configDirFunc = DefaultDir })
+
+	const workers = 8
+	const iterations = 5
+
+	var wg sync.WaitGroup
+	errCh := make(chan error, workers*iterations*2)
+
+	for w := 0; w < workers; w++ {
+		w := w
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < iterations; i++ {
+				cfg := &Config{
+					DefaultHost:  DefaultHost,
+					DefaultOwner: fmt.Sprintf("owner-%d-%d", w, i),
+					DefaultRepo:  fmt.Sprintf("owner-%d/repo-%d", w, i),
+				}
+				if err := SaveConfig(cfg); err != nil {
+					errCh <- fmt.Errorf("SaveConfig worker=%d iter=%d: %w", w, i, err)
+				}
+				hosts := map[string]HostAuth{
+					DefaultHost: {
+						Token: fmt.Sprintf("tok-%d-%d", w, i),
+						User:  fmt.Sprintf("user-%d-%d", w, i),
+					},
+				}
+				if err := SaveHosts(hosts); err != nil {
+					errCh <- fmt.Errorf("SaveHosts worker=%d iter=%d: %w", w, i, err)
+				}
+			}
+		}()
+	}
+
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatal(err)
+	}
+
+	loadedCfg, err := LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig() after concurrent writes error = %v", err)
+	}
+	if loadedCfg.DefaultHost != DefaultHost {
+		t.Fatalf("LoadConfig().DefaultHost = %q, want %q", loadedCfg.DefaultHost, DefaultHost)
+	}
+	loadedHosts, err := LoadHosts()
+	if err != nil {
+		t.Fatalf("LoadHosts() after concurrent writes error = %v", err)
+	}
+	if loadedHosts[DefaultHost].Token == "" {
+		t.Fatalf("LoadHosts() missing token after concurrent writes: %+v", loadedHosts)
+	}
 }

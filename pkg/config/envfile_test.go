@@ -141,3 +141,35 @@ func TestEnvFileContract(t *testing.T) {
 		}
 	})
 }
+
+func TestLoadEnvFileSingleQuotedAndLargeLine(t *testing.T) {
+	ensureUnsetEnvForTest(t, "GT_SINGLE_MULTI", "GT_SINGLE_EMPTY", "GT_SINGLE_LITERAL", "GT_LARGE_VALUE")
+
+	largeVal := strings.Repeat("x", 128*1024)
+	envFile := filepath.Join(t.TempDir(), ".env.large")
+	content := strings.Join([]string{
+		"GT_SINGLE_MULTI='hello world'",
+		"GT_SINGLE_EMPTY=''",
+		`GT_SINGLE_LITERAL='line1\nline2'`,
+		"GT_LARGE_VALUE=" + largeVal,
+	}, "\n")
+	if err := os.WriteFile(envFile, []byte(content), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+
+	if err := LoadEnvFile(envFile); err != nil {
+		t.Fatalf("LoadEnvFile() error = %v", err)
+	}
+	if got := os.Getenv("GT_SINGLE_MULTI"); got != "hello world" {
+		t.Fatalf("GT_SINGLE_MULTI = %q, want %q", got, "hello world")
+	}
+	if got := os.Getenv("GT_SINGLE_EMPTY"); got != "" {
+		t.Fatalf("GT_SINGLE_EMPTY = %q, want empty string", got)
+	}
+	if got := os.Getenv("GT_SINGLE_LITERAL"); got != `line1\nline2` {
+		t.Fatalf("GT_SINGLE_LITERAL = %q, want literal %q", got, `line1\nline2`)
+	}
+	if got := os.Getenv("GT_LARGE_VALUE"); len(got) != len(largeVal) || got != largeVal {
+		t.Fatalf("GT_LARGE_VALUE length = %d, want %d", len(got), len(largeVal))
+	}
+}

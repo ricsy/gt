@@ -1,10 +1,13 @@
 package config
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"strings"
 
-	"gopkg.in/yaml.v3"
+	"github.com/ricsy/command-surface-go/statefile"
+	"go.yaml.in/yaml/v4"
 )
 
 const (
@@ -69,17 +72,12 @@ func LoadHosts() (map[string]HostAuth, error) {
 
 // SaveHosts writes hosts to hosts.yml
 func SaveHosts(hosts map[string]HostAuth) error {
-	dir := Dir()
-	if err := os.MkdirAll(dir, 0750); err != nil {
-		return err
-	}
-
 	data, err := yaml.Marshal(hosts)
 	if err != nil {
 		return err
 	}
 
-	return os.WriteFile(HostsFile(), data, 0600)
+	return writeStateFile(HostsFile(), data)
 }
 
 // LoadConfig reads and parses config.yml
@@ -97,22 +95,34 @@ func LoadConfig() (*Config, error) {
 		return nil, err
 	}
 
+	if strings.TrimSpace(cfg.DefaultHost) == "" {
+		cfg.DefaultHost = DefaultHost
+	}
+
 	return &cfg, nil
 }
 
 // SaveConfig writes config to config.yml
 func SaveConfig(cfg *Config) error {
-	dir := Dir()
-	if err := os.MkdirAll(dir, 0750); err != nil {
-		return err
-	}
-
 	data, err := yaml.Marshal(cfg)
 	if err != nil {
 		return err
 	}
 
-	return os.WriteFile(File(), data, 0600)
+	return writeStateFile(File(), data)
+}
+
+func writeStateFile(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return err
+	}
+
+	ctx := context.Background()
+	lockPath := path + ".lock"
+	return statefile.WithLock(ctx, lockPath, 0, func() error {
+		return statefile.WriteFile(ctx, path, data, statefile.WithFileMode(0o600))
+	})
 }
 
 // defaultHosts returns default hosts map with gitee.com

@@ -1,0 +1,7 @@
+interface:
+  display_name: "GT"
+  short_description: "Operate Gitee resources through the gt CLI"
+  default_prompt: "Use $gt to operate Gitee repositories, issues, PRs, releases, notifications, and related resources through gt."
+
+policy:
+  allow_implicit_invocation: true

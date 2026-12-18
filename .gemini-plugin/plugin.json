@@ -1,0 +1,23 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "gitee",
+  "displayName": "Gitee",
+  "version": "0.1.0-beta",
+  "description": "Operate Gitee repositories, issues, pull requests, releases, notifications, and related resources through the gt CLI.",
+  "author": {
+    "name": "ricsy",
+    "url": "https://github.com/ricsy"
+  },
+  "homepage": "https://github.com/ricsy/gt",
+  "repository": "https://github.com/ricsy/gt",
+  "license": "MIT",
+  "logo": "assets/gt-logo.svg",
+  "keywords": [
+    "gitee",
+    "gemini"
+  ],
+  "skills": "skills",
+  "suggestedPrompts": [
+    "Inspect and operate Gitee repositories, issues, pull requests, releases, notifications, and related resources with gt."
+  ]
+}

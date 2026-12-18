@@ -57,11 +57,21 @@ gt --env-file .env.local repo list
 gt auth login
 ```
 
-## Codex 插件
+## 全局选项
 
-仓库内置了一个 Codex 插件，插件目录位于 `plugins/gitee`。
+所有命令均支持以下全局选项：
 
-从 GitHub 仓库来源安装：
+- `--format text|json|toon` / `--json`：切换输出格式（默认 `text`）
+- `--dry-run`：预览变更命令的执行计划，不产生副作用
+- `--yes`：跳过常规交互确认（`repo delete` 在目标仓库存在提交历史时仍需显式确认仓库名）
+- `--timeout <duration>`：设置请求与命令超时时长
+- `--host <host>` / `--env-file <path>`：指定 Gitee 主机与环境文件
+
+## 插件与 Skills
+
+仓库根目录内置多宿主插件清单（`.codex-plugin/plugin.json`、`.claude-plugin/plugin.json`、`.gemini-plugin/plugin.json`、`cordis.patch.yml`）与共享技能目录 `skills/`（包含 `gt` 与 `gt-mode`）。
+
+在 Codex 中从 GitHub 仓库来源安装：
 
 ```bash
 codex plugin marketplace add ricsy/one-hive

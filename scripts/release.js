@@ -28,18 +28,31 @@ function updateRootGo(version) {
   console.log(`Updated root.go to ${version}`);
 }
 
-function updatePluginManifest(version) {
-  const manifestPath = path.join(__dirname, '..', 'plugins', 'gitee', '.codex-plugin', 'plugin.json');
-  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-  manifest.version = version;
-  fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
-  console.log(`Updated plugin.json to ${version}`);
+const PLUGIN_MANIFESTS = [
+  path.join('.codex-plugin', 'plugin.json'),
+  path.join('.claude-plugin', 'plugin.json'),
+  path.join('.gemini-plugin', 'plugin.json'),
+];
+
+function updatePluginManifests(version) {
+  for (const relativePath of PLUGIN_MANIFESTS) {
+    const manifestPath = path.join(__dirname, '..', relativePath);
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    manifest.version = version;
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
+    console.log(`Updated ${relativePath} to ${version}`);
+  }
 }
 
 function gitCommit(version) {
   const status = execSync('git status --porcelain').toString().trim();
   if (status) {
-    execSync('git add package.json internal/cmd/root.go plugins/gitee/.codex-plugin/plugin.json', { stdio: 'inherit' });
+    const stagedFiles = [
+      'package.json',
+      'internal/cmd/root.go',
+      ...PLUGIN_MANIFESTS.map(file => file.replace(/\\/g, '/')),
+    ].join(' ');
+    execSync(`git add ${stagedFiles}`, { stdio: 'inherit' });
     execSync(`git commit -m "release: bump version to ${version}"`, { stdio: 'inherit' });
     console.log(`Committed version bump to ${version}`);
   } else {
@@ -58,7 +71,7 @@ function run() {
   const version = getVersion();
   updatePackageJson(version);
   updateRootGo(version);
-  updatePluginManifest(version);
+  updatePluginManifests(version);
   gitCommit(version);
   gitTag(version);
   console.log(`\nRelease ${version} created successfully!`);

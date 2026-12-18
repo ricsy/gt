@@ -15,7 +15,8 @@
     "repository",
     "issue",
     "pull-request",
-    "release"
+    "release",
+    "codex"
   ],
   "skills": "./skills/",
   "interface": {
@@ -25,16 +26,15 @@
     "developerName": "ricsy",
     "category": "Developer Tools",
     "capabilities": [
-      "Interactive",
+      "Read",
       "Write"
     ],
     "websiteURL": "https://github.com/ricsy/gt",
+    "composerIcon": "./assets/gt-small.svg",
+    "logo": "./assets/gt-logo.svg",
     "defaultPrompt": [
       "Inspect and operate Gitee repositories, issues, pull requests, releases, notifications, and related resources with gt."
     ],
-    "composerIcon": "./assets/gt-small.svg",
-    "logo": "./assets/gt-logo.svg",
-    "screenshots": [],
-    "brandColor": "#ffffff"
+    "brandColor": "#2563EB"
   }
 }

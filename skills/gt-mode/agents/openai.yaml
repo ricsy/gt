@@ -1,0 +1,7 @@
+interface:
+  display_name: "GT Mode"
+  short_description: "Manage gt namespace scope and env-file isolation"
+  default_prompt: "Use $gt-mode to switch gt personal or organization scope or isolate commands with --env-file."
+
+policy:
+  allow_implicit_invocation: true

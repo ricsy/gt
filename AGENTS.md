@@ -23,7 +23,7 @@ MCP 不足以完成任务时，才使用直接文件工具（Read、Edit、Write
 - `mcp__swagger-gitee__search_apis`：按关键字搜索 API
 - `mcp__swagger-gitee__get_api_detail`：获取完整 API 定义（路径、方法、参数、Schema）
 
-`data/api-1.json` 是同一份规范的本地副本（来源于 https://help.gitee.com/openapi/v5）。
+`data/api-1.json` 是同一份规范的本地副本（来源于 <https://help.gitee.com/openapi/v5>）
 
 ## 项目概览
 
@@ -35,7 +35,7 @@ MCP 不足以完成任务时，才使用直接文件工具（Read、Edit、Write
 ```bash
 go build                          # 构建二进制（输出 gt/gt.exe）
 go test ./...                     # 运行全部测试
-go test -v ./internal/cmd         # 运行 cmd 包测试
+go test -v ./internal/cmd/...     # 运行 cmd 包及各领域子包测试
 go test -v ./pkg/api              # 运行 API 包测试
 golangci-lint run ./...           # 运行全部 lint
 pnpm run test:integration         # 运行集成测试（需要先构建 CLI）
@@ -45,11 +45,14 @@ pnpm run release:local            # 本地发布构建
 ## 架构
 
 ```text
-internal/cmd/    # CLI 命令实现（Cobra 命令）
-pkg/api/         # Gitee API Client（HTTP 调用与响应类型）
-pkg/auth/        # 认证（Token 存储与缓存）
-pkg/config/      # 配置文件与 hosts 文件管理
-pkg/util/        # 共享工具
+internal/cmd/        # CLI 根入口（surface.go + root.go）与按领域拆分的子包（internal/cmd/<domain>/）
+internal/cmdruntime/ # 共享运行时配置、API Client 工厂、仓库解析、作用域与 Git 诊断
+internal/cmdtest/    # 命令树单元测试共享构建与断言辅助
+internal/surfacecli/ # command-surface-go 共享 CLI 边界与公共选项构造器
+pkg/api/             # Gitee API Client（HTTP 调用与响应类型）
+pkg/auth/            # 认证（Token 存储与缓存）
+pkg/config/          # 配置文件与 hosts 文件管理
+pkg/util/            # 共享工具
 ```
 
 ### API Client（`pkg/api/client.go`）
@@ -64,18 +67,19 @@ pkg/util/        # 共享工具
 `GetToken(host)` 会先读取 `GITEE_TOKEN` 环境变量；如果没有，再回退到 `config.LoadHosts()`
 （YAML 配置文件）。结果会使用双检锁策略做内存缓存。
 
-### 仓库解析（`internal/cmd/repo_helper.go`）
+### 仓库解析（`internal/cmdruntime/repo_helper.go`）
 
-获取已认证 API Client 必须使用 `getClient()`。解析仓库必须使用 `resolveRepoFlag(flag)`
-，其解析顺序为：命令 flag -> `GT_REPO` 环境变量 -> `default_repo` 配置。解析 `owner/repo`
-字符串时使用 `ResolveRepo(owner/repo)`。
+获取已认证 API Client 必须使用 `cmdruntime.GetClient(ctx)`（传入 `execCtx.ContextOrBackground()`）。解析仓库必须使用 `cmdruntime.ResolveRepoFlag(ctx, flag)` 或 `cmdruntime.ResolveRepoClient(ctx, flag)`
+，其解析顺序为：命令 flag -> `GT_REPO` 环境变量 -> Git origin -> `default_repo` 配置。解析 `owner/repo`
+字符串时使用 `cmdruntime.ResolveRepo(owner/repo)`。
 
 ## 关键模式
 
-- 所有命令处理函数都使用 `getClient()` + `resolveRepoFlag()`，不要直接调用
+- 所有命令处理函数都使用 `cmdruntime.GetClient(ctx)` + `cmdruntime.ResolveRepoFlag(ctx, flag)`（或 `cmdruntime.ResolveRepoClient(ctx, flag)`），将 `execCtx.ContextOrBackground()` 显式贯穿 `cmdruntime` 与 `pkg/api`，不要直接调用
   `auth.GetToken` + `api.NewClient`
+- 公共选项声明优先复用 `internal/surfacecli` 的 `OwnerRepoOptions()`、`RepoOption()`、`PaginationOptions()`、`HostOption()`
 - URL 构造统一通过 `config.ApiUrl(host)`，不要硬编码 `https://gitee.com`
-- Issue / PR 状态过滤统一使用 `api.StateOpen` 常量（值为 `"open"`）
+- Issue / PR 状态过滤统一使用 `api.IssueStateOpen` / `api.PRStateOpen` 等状态常量（不要手写裸字符串 `"open"`）
 
 ## 示例数据规则
 
@@ -91,7 +95,7 @@ pkg/util/        # 共享工具
   行为，必须在同一次交付中同步更新相关文档、示例、夹具和插件工作流说明。
 - 不要把“代码改完”视为“工作完成”；在结束前必须显式检查 `README`、`AGENTS.md`
   、测试夹具、集成流程，以及插件相关的配置或使用说明是否需要更新。
-- 对本仓库而言，新增或变更功能时，必须显式检查 `plugins/gitee` 以及相关插件工作流文档、示例是否需要同步更新。
+- 对本仓库而言，新增或变更功能时，必须显式检查根目录 `skills/`、多宿主插件清单（`.codex-plugin/plugin.json`、`.claude-plugin/plugin.json`、`.gemini-plugin/plugin.json`、`cordis.patch.yml`）以及相关插件工作流文档、示例是否需要同步更新。
 
 ## API 实现检查清单
 
@@ -156,13 +160,13 @@ golangci-lint run ./...
 
 ### 文件位置
 
-| 用途            | 文件路径                                                         |
-|---------------|--------------------------------------------------------------|
-| Endpoint 定义   | `pkg/api/endpoint.go`：向 `EndpointGroup` 结构体和 `var XXX` 中补充定义 |
-| 请求 / 响应类型     | `pkg/api/response/{domain}.go`：定义 API 响应与参数结构                |
-| API Client 方法 | `pkg/api/{domain}.go`：通过 `DoFromEndpoint` 实现类型别名与调用          |
-| CLI 命令        | `internal/cmd/{domain}.go`：Cobra 命令实现                        |
-| CLI 测试        | `internal/cmd/{domain}_test.go`：命令与 flag 的单元测试               |
+| 用途 | 文件路径 |
+| --------------- | -------------------------------------------------------------- |
+| Endpoint 定义 | `pkg/api/endpoint.go`：向 `EndpointGroup` 结构体和 `var XXX` 中补充定义 |
+| 请求 / 响应类型 | `pkg/api/response/{domain}.go`：定义 API 响应与参数结构 |
+| API Client 方法 | `pkg/api/{domain}.go`：通过 `DoFromEndpoint` 实现类型别名与调用 |
+| CLI 命令 | `internal/cmd/{domain}/`：`command-surface-go` 领域子包（导出 `SurfaceDeclarations()` 并在 `internal/cmd/surface.go` 显式注册） |
+| CLI 测试 | `internal/cmd/{domain}/{domain}_test.go`：使用 `internal/cmdtest` 验证 Surface 注册、命令与 flag |
 
 ### 开发步骤
 
@@ -181,15 +185,14 @@ golangci-lint run ./...
     - 所有 API 调用统一使用 `DoFromEndpoint()`
     - 返回类型统一来自 `response` 包
 
-4. **在 `internal/cmd/{domain}.go` 实现 CLI**
-    - 参考现有模式（例如 `issue.go`、`webhook.go`）
-    - 使用 `newXxxCmd()` 模式创建命令
-    - 合理组织 flags，并通过 `resolveRepoFlag()` 处理仓库解析
+4. **在 `internal/cmd/{domain}/` 实现 CLI 子包**
+    - 参考现有模式（例如 `internal/cmd/issue/`、`internal/cmd/webhook/`、`internal/cmd/surface.go`）
+    - 使用 `internal/surfacecli` 的 `DefineReadCommand` / `DefineMutatingCommand` 与公共选项构造器定义强类型声明，导出 `SurfaceDeclarations() []surface.Declaration` 并在 `internal/cmd/surface.go` 的 `NewSurface()` 和 `surfaceGroups()` 中显式注册（不使用 `init()`）
+    - 通过 `cmdruntime.GetClient(ctx)` / `cmdruntime.ResolveRepoFlag(ctx, flag)` / `cmdruntime.ResolveRepoClient(ctx, flag)` 处理认证、仓库解析与显式上下文取消传播；与框架全局选项重名时声明 `ShadowsGlobal: true`
 
-5. **在 `internal/cmd/{domain}_test.go` 添加测试**
-    - 测试命令结构（`Use`、子命令数量等）
-    - 测试 flags 是否存在
-    - 可以参考 `webhook_test.go` 的测试模式
+5. **在 `internal/cmd/{domain}/{domain}_test.go` 添加测试**
+    - 使用 `internal/cmdtest` 的 `BuildTestSurfaceRoot` / `FindSubcommand` / `AssertFlagsExist` / `RenderCLIError` 验证 Surface 注册、命令结构与 flags
+    - 可以参考 `internal/cmd/webhook/webhook_test.go`、`internal/cmd/surface_test.go` 的测试模式
 
 6. **对照上面的 API 实现检查清单完成验证**
 
@@ -199,4 +202,4 @@ golangci-lint run ./...
   `pkg/api/response/{domain}.go`
 - **不要**直接使用 `Do()`；统一通过带 endpoint 定义的 `DoFromEndpoint()`
 - **不要**手写 query string；统一使用 `util.BuildQuery()`
-- **不要**在 `os.Exit()` 前自己打印错误；Cobra 会统一处理错误输出
+- **不要**在 `os.Exit()` 前重复打印错误；`internal/cmd/root.go` 中的 `Execute()` 已统一通过 `cobraadapter.WriteError` 输出脱敏诊断错误

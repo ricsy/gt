@@ -1,0 +1,9 @@
+- insert:
+    - id: gitee-skills
+      name: '@deepseek-ai/dsh-skill-filesystem'
+      inject: [pluginPackages]
+      config:
+        providerName: gitee
+        includeDefaultRoots: false
+        watch: false
+        bundledSkillDir: !!js "(() => { const p = ctx.pluginPackages.packageOf('gt', ctx.baseUrl); if (!p) throw new Error('DSH bundle not found: gt'); return p.dir + '/skills'; })()"

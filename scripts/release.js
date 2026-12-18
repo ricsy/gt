@@ -34,9 +34,11 @@ const PLUGIN_MANIFESTS = [
   path.join('.gemini-plugin', 'plugin.json'),
 ];
 
-function updatePluginManifests(version) {
+const RPK_MANIFEST = path.join('.pkb', 'rpk', 'manifest.json');
+
+function updatePluginManifests(version, repoRoot = path.join(__dirname, '..')) {
   for (const relativePath of PLUGIN_MANIFESTS) {
-    const manifestPath = path.join(__dirname, '..', relativePath);
+    const manifestPath = path.join(repoRoot, relativePath);
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
     manifest.version = version;
     fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
@@ -44,15 +46,48 @@ function updatePluginManifests(version) {
   }
 }
 
-function gitCommit(version) {
+function updateRpkManifest(version, repoRoot = path.join(__dirname, '..')) {
+  const manifestPath = path.join(repoRoot, RPK_MANIFEST);
+  if (!fs.existsSync(manifestPath)) {
+    return false;
+  }
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  if (!manifest || typeof manifest !== 'object') {
+    return false;
+  }
+  const capabilities = Array.isArray(manifest.capabilities) ? manifest.capabilities : [];
+  let updated = false;
+  for (const capability of capabilities) {
+    if (
+      capability &&
+      capability.id === 'plugin:bundle' &&
+      capability.inputs &&
+      typeof capability.inputs === 'object' &&
+      !Array.isArray(capability.inputs)
+    ) {
+      capability.inputs.version = version;
+      updated = true;
+    }
+  }
+  if (updated) {
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
+    console.log(`Updated ${RPK_MANIFEST} to ${version}`);
+  }
+  return updated;
+}
+
+function gitCommit(version, includeRpkManifest) {
   const status = execSync('git status --porcelain').toString().trim();
   if (status) {
-    const stagedFiles = [
+    const files = [
       'package.json',
       'internal/cmd/root.go',
       ...PLUGIN_MANIFESTS.map(file => file.replace(/\\/g, '/')),
-    ].join(' ');
-    execSync(`git add ${stagedFiles}`, { stdio: 'inherit' });
+    ];
+    if (includeRpkManifest) {
+      files.push(RPK_MANIFEST.replace(/\\/g, '/'));
+    }
+    execSync(`git add ${files.join(' ')}`, { stdio: 'inherit' });
     execSync(`git commit -m "release: bump version to ${version}"`, { stdio: 'inherit' });
     console.log(`Committed version bump to ${version}`);
   } else {
@@ -72,9 +107,19 @@ function run() {
   updatePackageJson(version);
   updateRootGo(version);
   updatePluginManifests(version);
-  gitCommit(version);
+  const rpkUpdated = updateRpkManifest(version);
+  gitCommit(version, rpkUpdated);
   gitTag(version);
   console.log(`\nRelease ${version} created successfully!`);
 }
 
-run();
+if (require.main === module) {
+  run();
+}
+
+module.exports = {
+  PLUGIN_MANIFESTS,
+  RPK_MANIFEST,
+  updatePluginManifests,
+  updateRpkManifest,
+};

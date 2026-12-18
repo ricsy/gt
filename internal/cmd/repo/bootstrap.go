@@ -2,6 +2,7 @@ package repo
 
 import (
 	"fmt"
+	"strings"
 
 	surface "github.com/ricsy/command-surface-go"
 	"github.com/ricsy/gt/internal/cmdruntime"
@@ -76,16 +77,64 @@ func repoBootstrapDeclaration() surface.Declaration {
 			}, nil
 		},
 		Validate: func(input repoBootstrapInput) error {
-			return validateRepoCreateInput(input.repoCreateInput)
+			if err := validateRepoCreateInput(input.repoCreateInput); err != nil {
+				return err
+			}
+			if err := validateCloneURLMode(input.CloneURLMode); err != nil {
+				return err
+			}
+			remoteName := strings.TrimSpace(input.RemoteName)
+			if remoteName == "" {
+				return fmt.Errorf("remote name cannot be empty")
+			}
+			if strings.HasPrefix(remoteName, "-") {
+				return fmt.Errorf("invalid remote name %q: must not start with '-'", input.RemoteName)
+			}
+			return nil
 		},
 		PlanSummary: func(input repoBootstrapInput) string {
 			return fmt.Sprintf("Create repository %s and connect remote %s", input.Name, input.RemoteName)
 		},
 		Execute: func(input repoBootstrapInput, execCtx surface.ExecutionContext) (repoBootstrapOutput, error) {
 			ctx := execCtx.ContextOrBackground()
-			host := cmdruntime.ResolveCommandHost()
+			host, err := cmdruntime.ResolveCommandHostStrict()
+			if err != nil {
+				return repoBootstrapOutput{}, err
+			}
 			if err := validateCloneURLMode(input.CloneURLMode); err != nil {
 				return repoBootstrapOutput{}, err
+			}
+
+			insideWorkTree, err := cmdruntime.GitIsInsideWorkTree(ctx)
+			if err != nil {
+				return repoBootstrapOutput{}, fmt.Errorf("failed to inspect current git worktree: %w", err)
+			}
+			if !insideWorkTree {
+				return repoBootstrapOutput{}, fmt.Errorf("current directory is not a git worktree")
+			}
+
+			var branch string
+			if input.Push {
+				branch, err = cmdruntime.GitCurrentBranch(ctx)
+				if err != nil {
+					return repoBootstrapOutput{}, fmt.Errorf("failed to detect current branch: %w", err)
+				}
+				if branch == "" {
+					return repoBootstrapOutput{}, fmt.Errorf("current branch is empty")
+				}
+
+				if input.CloneURLMode == "" || input.CloneURLMode == cloneURLModeHTTPS {
+					report, err := cmdruntime.RunAuthDoctor(ctx, host)
+					if err != nil {
+						return repoBootstrapOutput{}, fmt.Errorf("HTTPS auth diagnostics canceled: %w", err)
+					}
+					if report.StoredAuthErr != "" {
+						return repoBootstrapOutput{}, fmt.Errorf("HTTPS auth is not ready: run gt auth login --username <name> --token <token>")
+					}
+					if report.GitCredentialErr != "" || !report.AuthUserMatchesGit {
+						return repoBootstrapOutput{}, fmt.Errorf("HTTPS git credentials are not ready: run gt auth setup --overwrite")
+					}
+				}
 			}
 
 			repo, err := createRepoFromInput(ctx, input.repoCreateInput)
@@ -96,14 +145,6 @@ func repoBootstrapDeclaration() surface.Declaration {
 			cloneURL, err := resolveRepoCloneURL(host, repo.Owner.Login, repo.Name, repo.CloneURL, repo.SSHURL, input.CloneURLMode)
 			if err != nil {
 				return repoBootstrapOutput{}, err
-			}
-
-			insideWorkTree, err := cmdruntime.GitIsInsideWorkTree(ctx)
-			if err != nil {
-				return repoBootstrapOutput{}, fmt.Errorf("failed to inspect current git worktree: %w", err)
-			}
-			if !insideWorkTree {
-				return repoBootstrapOutput{}, fmt.Errorf("repository created at %s, but current directory is not a git worktree", repo.HTMLURL)
 			}
 
 			if originURL, err := cmdruntime.GitRemoteGetURL(ctx, input.RemoteName); err != nil {
@@ -126,27 +167,6 @@ func repoBootstrapDeclaration() surface.Declaration {
 					CloneURL:   cloneURL,
 					Pushed:     false,
 				}, nil
-			}
-
-			branch, err := cmdruntime.GitCurrentBranch(ctx)
-			if err != nil {
-				return repoBootstrapOutput{}, fmt.Errorf("repository created at %s, but failed to detect current branch: %w", repo.HTMLURL, err)
-			}
-			if branch == "" {
-				return repoBootstrapOutput{}, fmt.Errorf("repository created at %s, but current branch is empty", repo.HTMLURL)
-			}
-
-			if input.CloneURLMode == cloneURLModeHTTPS {
-				report, err := cmdruntime.RunAuthDoctor(ctx, host)
-				if err != nil {
-					return repoBootstrapOutput{}, fmt.Errorf("repository created at %s, but HTTPS auth diagnostics canceled: %w", repo.HTMLURL, err)
-				}
-				if report.StoredAuthErr != "" {
-					return repoBootstrapOutput{}, fmt.Errorf("repository created at %s, but HTTPS auth is not ready: run gt auth login --username <name> --token <token>", repo.HTMLURL)
-				}
-				if report.GitCredentialErr != "" || !report.AuthUserMatchesGit {
-					return repoBootstrapOutput{}, fmt.Errorf("repository created at %s, but HTTPS git credentials are not ready: run gt auth setup --overwrite", repo.HTMLURL)
-				}
 			}
 
 			if err := cmdruntime.GitPushUpstream(ctx, input.RemoteName, branch); err != nil {

@@ -10,14 +10,30 @@ import (
 	surface "github.com/ricsy/command-surface-go"
 	"github.com/ricsy/gt/internal/cmdruntime"
 	"github.com/ricsy/gt/internal/surfacecli"
+	"github.com/ricsy/gt/pkg/api"
 	"github.com/ricsy/gt/pkg/auth"
 	"github.com/ricsy/gt/pkg/config"
 )
 
+func newToAPIClient(ctx context.Context) (*api.Client, error) {
+	host, err := cmdruntime.ResolveCommandHostStrict()
+	if err != nil {
+		return nil, err
+	}
+	token, err := auth.GetToken(host)
+	if err != nil {
+		token = ""
+	}
+	return cmdruntime.NewCommandAPIClient(ctx, host, token), nil
+}
+
 var resolveCurrentUser = auth.CurrentUser
 var openBrowserURL = browser.OpenURL
 var verifyToRepoExists = func(ctx context.Context, owner, repo string) error {
-	client := cmdruntime.NewCommandAPIClient(ctx, cmdruntime.ResolveCommandHost(), "")
+	client, err := newToAPIClient(ctx)
+	if err != nil {
+		return err
+	}
 	if _, err := client.GetRepo(owner, repo); err != nil {
 		if isToNotFoundError(err) {
 			return fmt.Errorf("repository not found: %s/%s", owner, repo)
@@ -27,7 +43,10 @@ var verifyToRepoExists = func(ctx context.Context, owner, repo string) error {
 	return nil
 }
 var verifyToNamespaceExists = func(ctx context.Context, namespace string) error {
-	client := cmdruntime.NewCommandAPIClient(ctx, cmdruntime.ResolveCommandHost(), "")
+	client, err := newToAPIClient(ctx)
+	if err != nil {
+		return err
+	}
 	if _, err := client.GetUser(namespace); err == nil {
 		return nil
 	} else if !isToNotFoundError(err) {
@@ -129,7 +148,10 @@ func resolveToTargetURL(ctx context.Context, target string, treatAsRepo bool) (s
 }
 
 func resolveToTarget(ctx context.Context, target string, treatAsRepo bool) (*resolvedToTarget, error) {
-	host := cmdruntime.ResolveCommandHost()
+	host, err := cmdruntime.ResolveCommandHostStrict()
+	if err != nil {
+		return nil, err
+	}
 	baseURL := config.WebURL(host)
 	target = strings.TrimSpace(target)
 
@@ -164,6 +186,9 @@ func resolveToTarget(ctx context.Context, target string, treatAsRepo bool) (*res
 		if err != nil {
 			return nil, fmt.Errorf("authenticated user is required to resolve repo target %q: %w", target, err)
 		}
+		if err := cmdruntime.EnforceRepoScopeOwner(currentUser); err != nil {
+			return nil, err
+		}
 		return &resolvedToTarget{
 			Kind:  toTargetKindRepo,
 			URL:   fmt.Sprintf("%s/%s/%s", baseURL, currentUser, target),
@@ -195,5 +220,5 @@ func validateToTarget(ctx context.Context, target *resolvedToTarget) error {
 }
 
 func isToNotFoundError(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "unexpected status code: 404")
+	return api.IsNotFound(err) || (err != nil && strings.Contains(err.Error(), "unexpected status code: 404"))
 }

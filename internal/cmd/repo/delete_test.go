@@ -3,6 +3,7 @@ package repo
 import (
 	"bytes"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/ricsy/gt/internal/cmdtest"
@@ -147,5 +148,29 @@ func TestBuildRepoDeletionCommitSummaryUsesLatestCommitDetails(t *testing.T) {
 	}
 	if summary.LatestTitle != "feat: latest change" {
 		t.Fatalf("summary.LatestTitle = %q, want %q", summary.LatestTitle, "feat: latest change")
+	}
+}
+
+func TestRepoDeleteDryRunRejectsInvalidRepoFormat(t *testing.T) {
+	cmdtest.IsolateConfigDir(t)
+	t.Setenv("GT_REPO_SCOPE_MODE", "")
+	t.Setenv("GT_REPO_SCOPE_NAMESPACE", "")
+
+	for _, bad := range []string{"bad/a/b", "/repo", "owner/", "onlyname"} {
+		t.Run(bad, func(t *testing.T) {
+			_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), repoTestGroups()...)
+			if _, _, err := cmdtest.ExecuteCommand(root, "repo", "delete", bad, "--dry-run"); err == nil {
+				t.Fatalf("repo delete %q --dry-run error = nil, want validation failure", bad)
+			}
+		})
+	}
+
+	_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), repoTestGroups()...)
+	stdout, _, err := cmdtest.ExecuteCommand(root, "repo", "delete", "gitee/demo", "--dry-run")
+	if err != nil {
+		t.Fatalf("repo delete gitee/demo --dry-run error = %v", err)
+	}
+	if !strings.Contains(stdout, "Delete repository gitee/demo") {
+		t.Fatalf("unexpected dry-run stdout: %q", stdout)
 	}
 }

@@ -14,50 +14,40 @@ import (
 	"github.com/ricsy/gt/internal/cmdruntime"
 	"github.com/ricsy/gt/internal/surfacecli"
 	pkgauth "github.com/ricsy/gt/pkg/auth"
-	"github.com/ricsy/gt/pkg/config"
 	"golang.org/x/term"
 )
 
-func resolveAuthHostValue(hostFlag string) string {
-	if hostFlag != "" {
-		return hostFlag
-	}
-	return config.DefaultHost
+func resolveAuthHostForPlan() string {
+	return cmdruntime.ResolveCommandHost()
 }
 
 type authLoginInput struct {
-	Host     string `json:"host,omitempty"`
-	Token    string `json:"token,omitempty"`
-	Username string `json:"username,omitempty"`
+	Token         string `json:"token,omitempty"`
+	TokenProvided bool   `json:"token_provided,omitempty"`
+	Username      string `json:"username,omitempty"`
 }
 
 type authLogoutInput struct {
-	Host       string `json:"host,omitempty"`
-	CleanupGit bool   `json:"cleanup_git,omitempty"`
+	CleanupGit bool `json:"cleanup_git,omitempty"`
 }
 
-type authHostInput struct {
-	Host string `json:"host,omitempty"`
-}
+type authHostInput struct{}
 
 type authTokenInput struct {
-	Host string `json:"host,omitempty"`
-	Show bool   `json:"show,omitempty"`
+	Show bool `json:"show,omitempty"`
 }
 
 type authSetupInput struct {
-	Host      string `json:"host,omitempty"`
-	Overwrite bool   `json:"overwrite,omitempty"`
+	Overwrite bool `json:"overwrite,omitempty"`
 }
 
-type authDoctorInput struct {
-	Host string `json:"host,omitempty"`
-}
+type authDoctorInput struct{}
 
 type authStatusOutput struct {
 	Host     string `json:"host"`
 	LoggedIn bool   `json:"logged_in"`
 	User     string `json:"user,omitempty"`
+	Source   string `json:"source,omitempty"`
 }
 
 type authTokenOutput struct {
@@ -85,37 +75,44 @@ func authLoginDeclaration() surface.Declaration {
 		Path:        []string{"auth", "login"},
 		Effects:     []surface.Effect{surface.EffectWrite},
 		Options: []surface.CLIOption{
-			surfacecli.HostOption(""),
 			{Name: "token", Shorthand: "t", Description: "Authentication token", Kind: surface.CLIValueString},
 			{Name: "username", Shorthand: "u", Description: "Username", Kind: surface.CLIValueString},
 		},
 		Decode: func(values surface.CLIValues) (authLoginInput, error) {
 			return authLoginInput{
-				Host:     surfacecli.StringOption(values.Options, "host"),
-				Token:    surfacecli.StringOption(values.Options, "token"),
-				Username: surfacecli.StringOption(values.Options, "username"),
+				Token:         surfacecli.StringOption(values.Options, "token"),
+				TokenProvided: surfacecli.Provided(values, "token"),
+				Username:      surfacecli.StringOption(values.Options, "username"),
 			}, nil
 		},
-		ResolveInput: func(input authLoginInput, execCtx surface.ExecutionContext) (authLoginInput, error) {
-			if input.Token != "" {
-				return input, nil
+		Validate: func(input authLoginInput) error {
+			if _, err := cmdruntime.ResolveCommandHostStrict(); err != nil {
+				return err
 			}
-			stdin, _, stderr := surfacecli.ExecutionStreams(execCtx)
-			token, err := readTokenFromStreams(stdin, stderr, resolveAuthHostValue(input.Host))
+			if input.TokenProvided && strings.TrimSpace(input.Token) == "" {
+				return fmt.Errorf("token cannot be empty")
+			}
+			return nil
+		},
+		PlanSummary: func(_ authLoginInput) string {
+			return fmt.Sprintf("Store authentication credentials for %s", resolveAuthHostForPlan())
+		},
+		Execute: func(input authLoginInput, execCtx surface.ExecutionContext) (surfacecli.ActionResult, error) {
+			host, err := cmdruntime.ResolveCommandHostStrict()
 			if err != nil {
-				return authLoginInput{}, err
+				return surfacecli.ActionResult{}, err
 			}
-			input.Token = token
-			return input, nil
-		},
-		PlanSummary: func(input authLoginInput) string {
-			return fmt.Sprintf("Store authentication credentials for %s", resolveAuthHostValue(input.Host))
-		},
-		Execute: func(input authLoginInput, _ surface.ExecutionContext) (surfacecli.ActionResult, error) {
-			host := resolveAuthHostValue(input.Host)
 			token := strings.TrimSpace(input.Token)
 			if token == "" {
-				return surfacecli.ActionResult{}, fmt.Errorf("token cannot be empty")
+				if input.TokenProvided {
+					return surfacecli.ActionResult{}, fmt.Errorf("token cannot be empty")
+				}
+				stdin, _, stderr := surfacecli.ExecutionStreams(execCtx)
+				readToken, err := readTokenFromStreams(stdin, stderr, host)
+				if err != nil {
+					return surfacecli.ActionResult{}, err
+				}
+				token = readToken
 			}
 			username := input.Username
 			if username == "" {
@@ -143,21 +140,26 @@ func authLogoutDeclaration() surface.Declaration {
 		Path:        []string{"auth", "logout"},
 		Effects:     []surface.Effect{surface.EffectWrite},
 		Options: []surface.CLIOption{
-			surfacecli.HostOption(""),
 			{Name: "cleanup-git", Description: "Also clear git credentials for the current host", Kind: surface.CLIValueBool},
 		},
 		Decode: func(values surface.CLIValues) (authLogoutInput, error) {
 			return authLogoutInput{
-				Host:       surfacecli.StringOption(values.Options, "host"),
 				CleanupGit: surfacecli.BoolOption(values.Options, "cleanup-git"),
 			}, nil
 		},
-		PlanSummary: func(input authLogoutInput) string {
-			return fmt.Sprintf("Remove authentication for %s", resolveAuthHostValue(input.Host))
+		Validate: func(_ authLogoutInput) error {
+			_, err := cmdruntime.ResolveCommandHostStrict()
+			return err
+		},
+		PlanSummary: func(_ authLogoutInput) string {
+			return fmt.Sprintf("Remove authentication for %s", resolveAuthHostForPlan())
 		},
 		Execute: func(input authLogoutInput, execCtx surface.ExecutionContext) (surfacecli.ActionResult, error) {
 			ctx := execCtx.ContextOrBackground()
-			host := resolveAuthHostValue(input.Host)
+			host, err := cmdruntime.ResolveCommandHostStrict()
+			if err != nil {
+				return surfacecli.ActionResult{}, err
+			}
 			if !pkgauth.IsLoggedIn(host) {
 				return surfacecli.ActionResult{}, fmt.Errorf("not logged in to %s", host)
 			}
@@ -193,24 +195,37 @@ func authStatusDeclaration() surface.Declaration {
 		Description: "Show the current authentication status for a host.",
 		Path:        []string{"auth", "status"},
 		Effects:     []surface.Effect{surface.EffectRead},
-		Options:     []surface.CLIOption{surfacecli.HostOption("")},
-		Decode: func(values surface.CLIValues) (authHostInput, error) {
-			return authHostInput{Host: surfacecli.StringOption(values.Options, "host")}, nil
+		Decode: func(_ surface.CLIValues) (authHostInput, error) {
+			return authHostInput{}, nil
 		},
-		Handler: func(input authHostInput, _ surface.ExecutionContext) (authStatusOutput, error) {
-			host := resolveAuthHostValue(input.Host)
-			a, err := pkgauth.GetAuth(host)
+		Handler: func(_ authHostInput, _ surface.ExecutionContext) (authStatusOutput, error) {
+			host, err := cmdruntime.ResolveCommandHostStrict()
 			if err != nil {
-				return authStatusOutput{Host: host, LoggedIn: false}, nil
+				return authStatusOutput{}, err
 			}
-			return authStatusOutput{Host: host, LoggedIn: true, User: a.User}, nil
+			a, source, err := pkgauth.GetAuthWithSource(host)
+			if err != nil {
+				if errors.Is(err, pkgauth.ErrNotLoggedIn) {
+					return authStatusOutput{Host: host, LoggedIn: false}, nil
+				}
+				return authStatusOutput{}, err
+			}
+			return authStatusOutput{Host: host, LoggedIn: true, User: a.User, Source: source}, nil
 		},
 		RenderText: func(output authStatusOutput, context surface.CLITextContext) error {
 			if !output.LoggedIn {
 				_, err := fmt.Fprintf(context.Writer, "Not logged in to %s\n", output.Host)
 				return err
 			}
-			_, err := fmt.Fprintf(context.Writer, "Logged in to %s as %s\n", output.Host, output.User)
+			if output.Source == "env" {
+				_, err := fmt.Fprintf(context.Writer, "Logged in to %s (source: env)\n", output.Host)
+				return err
+			}
+			source := output.Source
+			if source == "" {
+				source = "stored"
+			}
+			_, err := fmt.Fprintf(context.Writer, "Logged in to %s as %s (source: %s)\n", output.Host, output.User, source)
 			return err
 		},
 	})
@@ -224,17 +239,18 @@ func authTokenDeclaration() surface.Declaration {
 		Path:        []string{"auth", "token"},
 		Effects:     []surface.Effect{surface.EffectRead},
 		Options: []surface.CLIOption{
-			surfacecli.HostOption(""),
 			{Name: "show", Description: "Print the full token value", Kind: surface.CLIValueBool},
 		},
 		Decode: func(values surface.CLIValues) (authTokenInput, error) {
 			return authTokenInput{
-				Host: surfacecli.StringOption(values.Options, "host"),
 				Show: surfacecli.BoolOption(values.Options, "show"),
 			}, nil
 		},
 		Handler: func(input authTokenInput, _ surface.ExecutionContext) (authTokenOutput, error) {
-			host := resolveAuthHostValue(input.Host)
+			host, err := cmdruntime.ResolveCommandHostStrict()
+			if err != nil {
+				return authTokenOutput{}, err
+			}
 			token, err := pkgauth.GetToken(host)
 			if err != nil {
 				return authTokenOutput{}, fmt.Errorf("failed to get token: %w", err)
@@ -259,21 +275,26 @@ func authSetupDeclaration() surface.Declaration {
 		Path:        []string{"auth", "setup"},
 		Effects:     []surface.Effect{surface.EffectWrite, surface.EffectExecute},
 		Options: []surface.CLIOption{
-			surfacecli.HostOption(""),
 			{Name: "overwrite", Description: "Clear existing git credentials for the host before writing the new one", Kind: surface.CLIValueBool},
 		},
 		Decode: func(values surface.CLIValues) (authSetupInput, error) {
 			return authSetupInput{
-				Host:      surfacecli.StringOption(values.Options, "host"),
 				Overwrite: surfacecli.BoolOption(values.Options, "overwrite"),
 			}, nil
 		},
-		PlanSummary: func(input authSetupInput) string {
-			return fmt.Sprintf("Configure git credentials for %s", resolveAuthHostValue(input.Host))
+		Validate: func(_ authSetupInput) error {
+			_, err := cmdruntime.ResolveCommandHostStrict()
+			return err
+		},
+		PlanSummary: func(_ authSetupInput) string {
+			return fmt.Sprintf("Configure git credentials for %s", resolveAuthHostForPlan())
 		},
 		Execute: func(input authSetupInput, execCtx surface.ExecutionContext) (surfacecli.ActionResult, error) {
 			ctx := execCtx.ContextOrBackground()
-			host := resolveAuthHostValue(input.Host)
+			host, err := cmdruntime.ResolveCommandHostStrict()
+			if err != nil {
+				return surfacecli.ActionResult{}, err
+			}
 			authInfo, err := pkgauth.GetAuth(host)
 			if err != nil {
 				return surfacecli.ActionResult{}, fmt.Errorf("failed to get stored auth: %w", err)
@@ -311,15 +332,15 @@ func authDoctorDeclaration() surface.Declaration {
 		Description: "Inspect stored auth, git credential state, and local git remote access for a host.",
 		Path:        []string{"auth", "doctor"},
 		Effects:     []surface.Effect{surface.EffectRead},
-		Options:     []surface.CLIOption{surfacecli.HostOption("")},
-		Decode: func(values surface.CLIValues) (authDoctorInput, error) {
-			return authDoctorInput{
-				Host: surfacecli.StringOption(values.Options, "host"),
-			}, nil
+		Decode: func(_ surface.CLIValues) (authDoctorInput, error) {
+			return authDoctorInput{}, nil
 		},
-		Handler: func(input authDoctorInput, execCtx surface.ExecutionContext) (cmdruntime.AuthDoctorReport, error) {
+		Handler: func(_ authDoctorInput, execCtx surface.ExecutionContext) (cmdruntime.AuthDoctorReport, error) {
 			ctx := execCtx.ContextOrBackground()
-			host := resolveAuthHostValue(input.Host)
+			host, err := cmdruntime.ResolveCommandHostStrict()
+			if err != nil {
+				return cmdruntime.AuthDoctorReport{}, err
+			}
 			report, err := cmdruntime.RunAuthDoctor(ctx, host)
 			if err != nil {
 				return cmdruntime.AuthDoctorReport{}, err

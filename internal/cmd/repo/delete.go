@@ -49,6 +49,10 @@ func repoDeleteDeclaration() surface.Declaration {
 				Yes:  surfacecli.BoolOption(values.Options, surface.CLIOptionYes),
 			}, nil
 		},
+		Validate: func(input repoDeleteInput) error {
+			_, _, err := resolveValidatedRepoTarget(input.Repo)
+			return err
+		},
 		PlanSummary: func(input repoDeleteInput) string {
 			return fmt.Sprintf("Delete repository %s", input.Repo)
 		},

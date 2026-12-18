@@ -12,6 +12,8 @@ import (
 )
 
 func TestResolveRepoSupportsBareNameWithOrgScope(t *testing.T) {
+	t.Setenv("GT_REPO_SCOPE_MODE", "")
+	t.Setenv("GT_REPO_SCOPE_NAMESPACE", "")
 	originalConfigDirFunc := config.DefaultDir
 	configDir := t.TempDir()
 	config.SetConfigDirFunc(func() string { return configDir })
@@ -36,6 +38,8 @@ func TestResolveRepoSupportsBareNameWithOrgScope(t *testing.T) {
 }
 
 func TestResolveRepoRejectsOwnerOutsideOrgScope(t *testing.T) {
+	t.Setenv("GT_REPO_SCOPE_MODE", "")
+	t.Setenv("GT_REPO_SCOPE_NAMESPACE", "")
 	originalConfigDirFunc := config.DefaultDir
 	configDir := t.TempDir()
 	config.SetConfigDirFunc(func() string { return configDir })
@@ -56,6 +60,8 @@ func TestResolveRepoRejectsOwnerOutsideOrgScope(t *testing.T) {
 }
 
 func TestBuildCreateRepoOptionsUsesOrgScopeNamespace(t *testing.T) {
+	t.Setenv("GT_REPO_SCOPE_MODE", "")
+	t.Setenv("GT_REPO_SCOPE_NAMESPACE", "")
 	originalConfigDirFunc := config.DefaultDir
 	configDir := t.TempDir()
 	config.SetConfigDirFunc(func() string { return configDir })
@@ -80,6 +86,8 @@ func TestBuildCreateRepoOptionsUsesOrgScopeNamespace(t *testing.T) {
 }
 
 func TestBuildCreateRepoOptionsRejectsNamespaceOutsidePersonalScope(t *testing.T) {
+	t.Setenv("GT_REPO_SCOPE_MODE", "")
+	t.Setenv("GT_REPO_SCOPE_NAMESPACE", "")
 	originalConfigDirFunc := config.DefaultDir
 	configDir := t.TempDir()
 	config.SetConfigDirFunc(func() string { return configDir })
@@ -121,6 +129,8 @@ func TestResolveRepoUsesEnvScopeOverride(t *testing.T) {
 }
 
 func TestRepoModeSurfaceCommands(t *testing.T) {
+	t.Setenv("GT_REPO_SCOPE_MODE", "")
+	t.Setenv("GT_REPO_SCOPE_NAMESPACE", "")
 	originalConfigDirFunc := config.DefaultDir
 	configDir := t.TempDir()
 	config.SetConfigDirFunc(func() string { return configDir })

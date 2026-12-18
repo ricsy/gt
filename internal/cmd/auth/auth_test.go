@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	cobraadapter "github.com/ricsy/command-surface-go/adapter/cobra"
 	"github.com/ricsy/gt/internal/cmdruntime"
@@ -16,11 +19,16 @@ import (
 
 func buildAuthTestRoot(t *testing.T) (*bytes.Buffer, func(args ...string) error) {
 	t.Helper()
+	originalHost := cmdruntime.CommandHost
+	cmdruntime.CommandHost = ""
+	t.Cleanup(func() { cmdruntime.CommandHost = originalHost })
+
 	_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), cobraadapter.Group{
 		Path:    []string{"auth"},
 		Short:   "Manage git authentication",
 		RunHelp: true,
 	})
+	root.PersistentFlags().StringVar(&cmdruntime.CommandHost, "host", "", "Git host (defaults to configured host or gitee.com)")
 	buf := new(bytes.Buffer)
 	root.SetOut(buf)
 	root.SetErr(new(bytes.Buffer))
@@ -48,19 +56,25 @@ func loginTestAuth(t *testing.T) {
 }
 
 func TestAuthSubcommandsAndFlags(t *testing.T) {
+	originalHost := cmdruntime.CommandHost
+	cmdruntime.CommandHost = ""
+	t.Cleanup(func() { cmdruntime.CommandHost = originalHost })
+
 	_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), cobraadapter.Group{
 		Path:    []string{"auth"},
 		Short:   "Manage git authentication",
 		RunHelp: true,
 	})
+	root.PersistentFlags().StringVar(&cmdruntime.CommandHost, "host", "", "Git host (defaults to configured host or gitee.com)")
+
 	authNode := cmdtest.FindSubcommand(t, root, "auth")
 	expected := map[string][]string{
-		"login":  {"host", "token", "username"},
-		"logout": {"host", "cleanup-git"},
-		"status": {"host"},
-		"token":  {"host", "show"},
-		"setup":  {"host", "overwrite"},
-		"doctor": {"host"},
+		"login":  {"token", "username"},
+		"logout": {"cleanup-git"},
+		"status": {},
+		"token":  {"show"},
+		"setup":  {"overwrite"},
+		"doctor": {},
 	}
 	if len(authNode.Commands()) != len(expected) {
 		t.Fatalf("auth subcommand count = %d, want %d", len(authNode.Commands()), len(expected))
@@ -68,6 +82,12 @@ func TestAuthSubcommandsAndFlags(t *testing.T) {
 	for name, flags := range expected {
 		sub := cmdtest.FindSubcommand(t, root, "auth", name)
 		cmdtest.AssertFlagsExist(t, sub, flags...)
+		if sub.LocalFlags().Lookup("host") != nil {
+			t.Errorf("auth %s must not declare a duplicate local --host flag", name)
+		}
+		if sub.InheritedFlags().Lookup("host") == nil {
+			t.Errorf("auth %s must inherit global --host flag", name)
+		}
 	}
 }
 
@@ -80,6 +100,9 @@ func TestAuthCmdHelpExecution(t *testing.T) {
 			}
 			if buf.Len() == 0 {
 				t.Fatalf("expected non-empty help output for auth %s", sub)
+			}
+			if got := strings.Count(buf.String(), "--host"); got != 1 {
+				t.Fatalf("auth %s --help contains --host %d times, want 1:\n%s", sub, got, buf.String())
 			}
 		})
 	}
@@ -267,11 +290,16 @@ func TestLoginCmdReadsTokenFromStdin(t *testing.T) {
 	setupAuthTestConfigDir(t)
 	t.Cleanup(func() { _ = pkgauth.Logout("gitee.com") })
 
+	originalHost := cmdruntime.CommandHost
+	cmdruntime.CommandHost = ""
+	t.Cleanup(func() { cmdruntime.CommandHost = originalHost })
+
 	_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), cobraadapter.Group{
 		Path:    []string{"auth"},
 		Short:   "Manage git authentication",
 		RunHelp: true,
 	})
+	root.PersistentFlags().StringVar(&cmdruntime.CommandHost, "host", "", "Git host (defaults to configured host or gitee.com)")
 	outBuf := new(bytes.Buffer)
 	root.SetIn(strings.NewReader("stdin-secret-token\n"))
 	root.SetOut(outBuf)
@@ -292,6 +320,134 @@ func TestLoginCmdReadsTokenFromStdin(t *testing.T) {
 	if stored.Token != "stdin-secret-token" || stored.User != "stdin-user" {
 		t.Fatalf("stored auth = %+v, want user=stdin-user token=stdin-secret-token", stored)
 	}
+}
+
+func TestAuthLoginDryRunDoesNotBlockOnEmptyStdin(t *testing.T) {
+	setupAuthTestConfigDir(t)
+	t.Setenv("GT_HOST", "enterprise.gitee.test")
+
+	pr, pw := io.Pipe()
+	defer func() {
+		_ = pw.Close()
+		_ = pr.Close()
+	}()
+
+	originalHost := cmdruntime.CommandHost
+	cmdruntime.CommandHost = ""
+	t.Cleanup(func() { cmdruntime.CommandHost = originalHost })
+
+	_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), cobraadapter.Group{
+		Path:    []string{"auth"},
+		Short:   "Manage git authentication",
+		RunHelp: true,
+	})
+	root.PersistentFlags().StringVar(&cmdruntime.CommandHost, "host", "", "Git host (defaults to configured host or gitee.com)")
+	outBuf := new(bytes.Buffer)
+	root.SetIn(pr)
+	root.SetOut(outBuf)
+	root.SetErr(new(bytes.Buffer))
+	root.SetArgs([]string{"auth", "login", "--dry-run"})
+
+	done := make(chan error, 1)
+	go func() {
+		done <- root.Execute()
+	}()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("auth login --dry-run error = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("auth login --dry-run blocked waiting on stdin")
+	}
+
+	if !strings.Contains(outBuf.String(), "Store authentication credentials for enterprise.gitee.test") {
+		t.Fatalf("unexpected dry-run output: %q", outBuf.String())
+	}
+}
+
+func TestAuthStatusSupportsGiteeTokenAndGTHost(t *testing.T) {
+	setupAuthTestConfigDir(t)
+	t.Setenv("GT_HOST", "git.example.com")
+	t.Setenv("GITEE_TOKEN", "env-token-123456")
+
+	bufText, runText := buildAuthTestRoot(t)
+	if err := runText("auth", "status"); err != nil {
+		t.Fatalf("auth status with GITEE_TOKEN error = %v", err)
+	}
+	if !strings.Contains(bufText.String(), "Logged in to git.example.com") || !strings.Contains(bufText.String(), "source: env") {
+		t.Fatalf("unexpected env status text: %q", bufText.String())
+	}
+
+	bufJSON, runJSON := buildAuthTestRoot(t)
+	if err := runJSON("auth", "status", "--json"); err != nil {
+		t.Fatalf("auth status --json with GITEE_TOKEN error = %v", err)
+	}
+	if !strings.Contains(bufJSON.String(), `"host":"git.example.com"`) || !strings.Contains(bufJSON.String(), `"logged_in":true`) || !strings.Contains(bufJSON.String(), `"source":"env"`) {
+		t.Fatalf("unexpected env status JSON: %s", bufJSON.String())
+	}
+
+	t.Setenv("GITEE_TOKEN", "")
+	if err := pkgauth.Login("git.example.com", "stored-token-123", "bob"); err != nil {
+		t.Fatalf("Login() error = %v", err)
+	}
+	t.Cleanup(func() { _ = pkgauth.Logout("git.example.com") })
+
+	bufStoredText, runStoredText := buildAuthTestRoot(t)
+	if err := runStoredText("auth", "status"); err != nil {
+		t.Fatalf("auth status stored error = %v", err)
+	}
+	if !strings.Contains(bufStoredText.String(), "Logged in to git.example.com as bob (source: stored)") {
+		t.Fatalf("unexpected stored status text: %q", bufStoredText.String())
+	}
+
+	bufStoredJSON, runStoredJSON := buildAuthTestRoot(t)
+	if err := runStoredJSON("auth", "status", "--json"); err != nil {
+		t.Fatalf("auth status --json stored error = %v", err)
+	}
+	if !strings.Contains(bufStoredJSON.String(), `"source":"stored"`) || !strings.Contains(bufStoredJSON.String(), `"user":"bob"`) {
+		t.Fatalf("unexpected stored status JSON: %s", bufStoredJSON.String())
+	}
+}
+
+func TestAuthCommandsFailClosedOnCorruptConfigAndHosts(t *testing.T) {
+	t.Run("corrupt_config_blocks_all_auth_commands", func(t *testing.T) {
+		setupAuthTestConfigDir(t)
+		t.Setenv("GT_HOST", "")
+		t.Setenv("GITEE_TOKEN", "")
+		if err := os.WriteFile(config.File(), []byte("default_host: [broken\n"), 0o600); err != nil {
+			t.Fatalf("WriteFile(corrupt config) error = %v", err)
+		}
+
+		for _, args := range [][]string{
+			{"auth", "status"},
+			{"auth", "token"},
+			{"auth", "doctor"},
+			{"auth", "login", "--token", "tok", "--dry-run"},
+			{"auth", "logout", "--dry-run"},
+			{"auth", "setup", "--dry-run"},
+		} {
+			_, run := buildAuthTestRoot(t)
+			if err := run(args...); err == nil {
+				t.Fatalf("args %v succeeded despite corrupt config.yml", args)
+			}
+		}
+	})
+
+	t.Run("corrupt_hosts_surfaces_error_in_auth_status", func(t *testing.T) {
+		setupAuthTestConfigDir(t)
+		t.Setenv("GT_HOST", "gitee.com")
+		t.Setenv("GITEE_TOKEN", "")
+		if err := os.WriteFile(config.HostsFile(), []byte("broken: [yaml\n"), 0o600); err != nil {
+			t.Fatalf("WriteFile(corrupt hosts) error = %v", err)
+		}
+
+		_, run := buildAuthTestRoot(t)
+		if err := run("auth", "status"); err == nil {
+			t.Fatal("auth status returned nil despite corrupt hosts.yml")
+		}
+	})
 }
 
 func TestDoctorCmdPropagatesCancellationWithoutMisleadingHint(t *testing.T) {

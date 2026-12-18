@@ -28,7 +28,14 @@ type repoCreatePushDiagnostics struct {
 
 // collectRepoCreatePushDiagnostics 在执行上下文约束下采集建仓后的推送诊断数据，遇到取消或超时立即短路。
 func collectRepoCreatePushDiagnostics(ctx context.Context, repo *api.Repository, cloneURLMode string) repoCreatePushDiagnostics {
-	host := cmdruntime.ResolveCommandHost()
+	host, hostErr := cmdruntime.ResolveCommandHostStrict()
+	if hostErr != nil {
+		return repoCreatePushDiagnostics{
+			CloneURLMode:    cloneURLMode,
+			CloneURLErr:     hostErr,
+			PreferredBranch: repoPrimaryBranch,
+		}
+	}
 	diag := repoCreatePushDiagnostics{
 		Host:            host,
 		CloneURLMode:    cloneURLMode,

@@ -15,6 +15,10 @@ import (
 )
 
 func TestResolveToTargetURLFallsBackToGitRemote(t *testing.T) {
+	t.Setenv("GT_HOST", "")
+	t.Setenv("GT_REPO", "")
+	t.Setenv("GT_REPO_SCOPE_MODE", "")
+	t.Setenv("GT_REPO_SCOPE_NAMESPACE", "")
 	originalCommandHost := cmdruntime.CommandHost
 	originalInsideWorkTree := cmdruntime.GitIsInsideWorkTree
 	originalRemoteGetURL := cmdruntime.GitRemoteGetURL
@@ -45,6 +49,14 @@ func TestResolveToTargetURLFallsBackToGitRemote(t *testing.T) {
 }
 
 func TestResolveToTargetURLSupportsExplicitRepoAndNamespace(t *testing.T) {
+	cmdtest.IsolateConfigDir(t)
+	t.Setenv("GT_HOST", "")
+	t.Setenv("GT_REPO_SCOPE_MODE", "")
+	t.Setenv("GT_REPO_SCOPE_NAMESPACE", "")
+	originalCommandHost := cmdruntime.CommandHost
+	cmdruntime.CommandHost = ""
+	t.Cleanup(func() { cmdruntime.CommandHost = originalCommandHost })
+
 	gotRepo, err := resolveToTargetURL(context.Background(), "gitee/demo-repo", false)
 	if err != nil || gotRepo != "https://gitee.com/gitee/demo-repo" {
 		t.Fatalf("explicit repo = %q, err = %v", gotRepo, err)
@@ -56,6 +68,10 @@ func TestResolveToTargetURLSupportsExplicitRepoAndNamespace(t *testing.T) {
 }
 
 func TestResolveToTargetURLRepoMode(t *testing.T) {
+	cmdtest.IsolateConfigDir(t)
+	t.Setenv("GT_HOST", "")
+	t.Setenv("GT_REPO_SCOPE_MODE", "")
+	t.Setenv("GT_REPO_SCOPE_NAMESPACE", "")
 	originalResolveCurrentUser := resolveCurrentUser
 	originalCommandHost := cmdruntime.CommandHost
 	cmdruntime.CommandHost = ""
@@ -77,11 +93,18 @@ func TestResolveToTargetURLRepoMode(t *testing.T) {
 }
 
 func TestToCommandOpensResolvedURLAndValidates(t *testing.T) {
+	cmdtest.IsolateConfigDir(t)
+	t.Setenv("GT_HOST", "")
+	t.Setenv("GT_REPO_SCOPE_MODE", "")
+	t.Setenv("GT_REPO_SCOPE_NAMESPACE", "")
+	originalCommandHost := cmdruntime.CommandHost
+	cmdruntime.CommandHost = ""
 	originalOpenBrowserURL := openBrowserURL
 	originalResolveCurrentUser := resolveCurrentUser
 	originalVerifyToRepoExists := verifyToRepoExists
 	originalVerifyToNamespaceExists := verifyToNamespaceExists
 	t.Cleanup(func() {
+		cmdruntime.CommandHost = originalCommandHost
 		openBrowserURL = originalOpenBrowserURL
 		resolveCurrentUser = originalResolveCurrentUser
 		verifyToRepoExists = originalVerifyToRepoExists
@@ -248,6 +271,61 @@ func TestToCommandHTTPVerificationContract(t *testing.T) {
 
 		if browserOpened {
 			t.Fatal("browser must not be opened on validation or scope errors")
+		}
+	})
+
+	t.Run("to uses auth token for private repo verification and falls back to anonymous when logged out", func(t *testing.T) {
+		cmdtest.IsolateConfigDir(t)
+
+		var gotAuthHeaders []string
+		cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+			gotAuthHeaders = append(gotAuthHeaders, req.Header.Get("Authorization"))
+			return cmdtest.JSONResponse(http.StatusOK, `{"full_name":"gitee/private-repo"}`), nil
+		})
+
+		if err := verifyToRepoExists(context.Background(), "gitee", "private-repo"); err != nil {
+			t.Fatalf("verifyToRepoExists(authenticated) error = %v", err)
+		}
+		if len(gotAuthHeaders) != 1 || gotAuthHeaders[0] != "token test-token" {
+			t.Fatalf("expected Authorization token header, got %v", gotAuthHeaders)
+		}
+
+		t.Setenv("GITEE_TOKEN", "")
+		gotAuthHeaders = nil
+		if err := verifyToNamespaceExists(context.Background(), "gitee"); err != nil {
+			t.Fatalf("verifyToNamespaceExists(anonymous) error = %v", err)
+		}
+		if len(gotAuthHeaders) != 1 || gotAuthHeaders[0] != "" {
+			t.Fatalf("expected anonymous request without Authorization header, got %v", gotAuthHeaders)
+		}
+	})
+
+	t.Run("to -r enforces active org repo scope", func(t *testing.T) {
+		cmdtest.IsolateConfigDir(t)
+		t.Setenv("GT_REPO_SCOPE_MODE", cmdruntime.RepoScopeModeOrg)
+		t.Setenv("GT_REPO_SCOPE_NAMESPACE", "gitee")
+
+		originalResolveCurrentUser := resolveCurrentUser
+		originalOpen := openBrowserURL
+		t.Cleanup(func() {
+			resolveCurrentUser = originalResolveCurrentUser
+			openBrowserURL = originalOpen
+		})
+
+		browserOpened := false
+		openBrowserURL = func(string) error {
+			browserOpened = true
+			return nil
+		}
+		resolveCurrentUser = func(string) (string, error) { return "alice", nil }
+
+		_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations())
+		_, _, err := cmdtest.ExecuteCommand(root, "to", "-r", "demo-repo")
+		if rendered := cmdtest.RenderCLIError(err); err == nil || !strings.Contains(rendered, "outside the active scope") {
+			t.Fatalf("to -r under org scope error = %q (raw: %v), want outside the active scope", rendered, err)
+		}
+		if browserOpened {
+			t.Fatal("browser must not open when to -r violates repo scope")
 		}
 	})
 }

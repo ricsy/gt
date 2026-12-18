@@ -6,21 +6,23 @@ import (
 	"testing"
 )
 
-func TestResolveEnvFilePrefersExplicitPath(t *testing.T) {
-	t.Setenv("GT_ENV_FILE", "env.from.var")
-
-	got := ResolveEnvFile("env.from.flag")
-	if got != "env.from.flag" {
-		t.Fatalf("ResolveEnvFile() = %q, want %q", got, "env.from.flag")
+func TestResolveEnvFile(t *testing.T) {
+	cases := []struct {
+		name     string
+		explicit string
+		want     string
+	}{
+		{name: "prefers explicit path", explicit: "env.from.flag", want: "env.from.flag"},
+		{name: "falls back to env var", explicit: "", want: "env.from.var"},
 	}
-}
 
-func TestResolveEnvFileFallsBackToEnv(t *testing.T) {
-	t.Setenv("GT_ENV_FILE", "env.from.var")
-
-	got := ResolveEnvFile("")
-	if got != "env.from.var" {
-		t.Fatalf("ResolveEnvFile() = %q, want %q", got, "env.from.var")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("GT_ENV_FILE", "env.from.var")
+			if got := ResolveEnvFile(tc.explicit); got != tc.want {
+				t.Fatalf("ResolveEnvFile(%q) = %q, want %q", tc.explicit, got, tc.want)
+			}
+		})
 	}
 }
 

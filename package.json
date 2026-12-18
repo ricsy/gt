@@ -30,6 +30,8 @@
     "api:coverage:update": "node scripts/generate-openapi-coverage.js",
     "api:coverage:update:live": "node scripts/generate-openapi-coverage.js --live",
     "test:api-docs": "node --test scripts/compare-api-docs.test.js scripts/sync-openapi-json.test.js",
+    "test:release": "node --test scripts/release.test.js",
+    "test:scripts": "node --test scripts/compare-api-docs.test.js scripts/release.test.js scripts/sync-openapi-json.test.js",
     "lint:md": "node scripts/repo-lint.mjs md"
   },
   "devDependencies": {

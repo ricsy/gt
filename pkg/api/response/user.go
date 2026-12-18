@@ -120,3 +120,10 @@ type NamespaceMini struct {
 	EnterpriseID int64  `json:"enterprise_id"`
 	HTMLURL      string `json:"html_url"`
 }
+
+// Email represents a Gitee email address
+type Email struct {
+	Email    string `json:"email"`
+	State    string `json:"state"`
+	Verified bool   `json:"verified"`
+}

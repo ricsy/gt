@@ -42,7 +42,7 @@ func TestPRSubcommandsAndFlags(t *testing.T) {
 	}
 
 	listCmd := cmdtest.FindSubcommand(t, root, "pr", "list")
-	cmdtest.AssertFlagsExist(t, listCmd, "repo", "state")
+	cmdtest.AssertFlagsExist(t, listCmd, "repo", "state", "page", "per-page", "fields", "full", "compact")
 
 	viewCmd := cmdtest.FindSubcommand(t, root, "pr", "view")
 	if viewCmd.Use != "view <number>" {
@@ -132,10 +132,11 @@ func TestPRWorkflowContracts(t *testing.T) {
 
 		t.Run("list_json", func(t *testing.T) {
 			cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
-				if got := req.URL.Query().Get("state"); got != "all" {
-					t.Fatalf("state query = %q, want all", got)
+				q := req.URL.Query()
+				if q.Get("state") != "all" || q.Get("page") != "1" || q.Get("per_page") != "20" {
+					t.Fatalf("unexpected query: %s", req.URL.RawQuery)
 				}
-				return cmdtest.JSONResponse(http.StatusOK, `[{"number":13,"title":"Feature","state":"merged"}]`), nil
+				return cmdtest.JSONResponse(http.StatusOK, `[{"number":13,"title":"Feature","state":"merged","user":{"login":"alice"}}]`), nil
 			})
 
 			_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), prGroup)
@@ -144,15 +145,20 @@ func TestPRWorkflowContracts(t *testing.T) {
 				t.Fatalf("pr list --json error = %v", err)
 			}
 			var parsed struct {
-				PullRequests []struct {
+				Items []struct {
 					Number int    `json:"number"`
 					State  string `json:"state"`
-				} `json:"pull_requests"`
+					User   string `json:"user"`
+				} `json:"items"`
+				Count   int  `json:"count"`
+				Page    int  `json:"page"`
+				PerPage int  `json:"per_page"`
+				HasMore bool `json:"has_more"`
 			}
 			if err := json.Unmarshal([]byte(stdout), &parsed); err != nil {
 				t.Fatalf("unmarshal json: %v\nraw: %s", err, stdout)
 			}
-			if len(parsed.PullRequests) != 1 || parsed.PullRequests[0].Number != 13 || parsed.PullRequests[0].State != "merged" {
+			if parsed.Count != 1 || parsed.Page != 1 || parsed.PerPage != 20 || parsed.HasMore || len(parsed.Items) != 1 || parsed.Items[0].Number != 13 || parsed.Items[0].State != "merged" || parsed.Items[0].User != "alice" {
 				t.Fatalf("unexpected json payload: %+v", parsed)
 			}
 		})
@@ -505,6 +511,145 @@ func TestPRWorkflowContracts(t *testing.T) {
 		}
 		if called {
 			t.Fatal("dry-run validation failures must not issue HTTP calls")
+		}
+	})
+
+	t.Run("pr list pagination summary projection and validation", func(t *testing.T) {
+		cmdtest.IsolateConfigDir(t)
+		const fullPRPayload = `[{
+			"id": 9001,
+			"number": 42,
+			"state": "open",
+			"title": "Optimize pagination",
+			"body": "Detailed PR body with lots of implementation notes that should be omitted from default summary JSON.",
+			"html_url": "https://gitee.com/gitee/demo/pulls/42",
+			"url": "https://gitee.com/api/v5/repos/gitee/demo/pulls/42",
+			"diff_url": "https://gitee.com/gitee/demo/pulls/42.diff",
+			"patch_url": "https://gitee.com/gitee/demo/pulls/42.patch",
+			"draft": false,
+			"mergeable": true,
+			"updated_at": "2026-01-03T00:00:00Z",
+			"user": {"id": 1, "login": "alice", "name": "Alice", "avatar_url": "https://gitee.com/assets/avatar.png"},
+			"head": {"ref": "feat/page", "sha": "abc123", "label": "alice:feat/page"},
+			"base": {"ref": "main", "sha": "def456", "label": "gitee:main"}
+		}]`
+
+		cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+			if req.URL.Query().Get("page") != "2" || req.URL.Query().Get("per_page") != "1" {
+				t.Fatalf("unexpected pagination query: %s", req.URL.RawQuery)
+			}
+			return cmdtest.JSONResponse(http.StatusOK, fullPRPayload), nil
+		})
+
+		_, rootSummary := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), prGroup)
+		summaryOut, _, err := cmdtest.ExecuteCommand(rootSummary, "pr", "list", "--repo", "gitee/demo", "--page", "2", "--per-page", "1", "--json")
+		if err != nil {
+			t.Fatalf("summary error = %v", err)
+		}
+
+		_, rootFull := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), prGroup)
+		fullOut, _, err := cmdtest.ExecuteCommand(rootFull, "pr", "list", "--repo", "gitee/demo", "--page", "2", "--per-page", "1", "--full", "--json")
+		if err != nil {
+			t.Fatalf("full error = %v", err)
+		}
+
+		if len(summaryOut) >= len(fullOut) {
+			t.Fatalf("expected summary JSON (%d bytes) to be smaller than --full (%d bytes)", len(summaryOut), len(fullOut))
+		}
+		var summaryEnv struct {
+			Count    int  `json:"count"`
+			Page     int  `json:"page"`
+			PerPage  int  `json:"per_page"`
+			HasMore  bool `json:"has_more"`
+			NextPage int  `json:"next_page"`
+		}
+		if err := json.Unmarshal([]byte(summaryOut), &summaryEnv); err != nil {
+			t.Fatalf("unmarshal summary output: %v\nraw: %s", err, summaryOut)
+		}
+		if summaryEnv.Count != 1 || summaryEnv.Page != 2 || summaryEnv.PerPage != 1 || !summaryEnv.HasMore || summaryEnv.NextPage != 3 {
+			t.Fatalf("expected pagination metadata in summary output: %+v", summaryEnv)
+		}
+
+		_, rootFields := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), prGroup)
+		fieldsOut, _, err := cmdtest.ExecuteCommand(rootFields, "pr", "list", "--repo", "gitee/demo", "--page", "2", "--per-page", "1", "--fields", "number,title", "--json")
+		if err != nil {
+			t.Fatalf("--fields error = %v", err)
+		}
+		var projected struct {
+			Items    []map[string]any `json:"items"`
+			NextPage int              `json:"next_page"`
+		}
+		if err := json.Unmarshal([]byte(fieldsOut), &projected); err != nil {
+			t.Fatalf("unmarshal projected: %v", err)
+		}
+		if projected.NextPage != 3 || len(projected.Items) != 1 || len(projected.Items[0]) != 2 || projected.Items[0]["title"] != "Optimize pagination" {
+			t.Fatalf("unexpected projected payload: %+v", projected)
+		}
+
+		_, rootUnknown := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), prGroup)
+		if _, _, err := cmdtest.ExecuteCommand(rootUnknown, "pr", "list", "--repo", "gitee/demo", "--page", "2", "--per-page", "1", "--fields", "unknown_col", "--json"); err == nil || !strings.Contains(cmdtest.RenderCLIError(err), "available fields:") {
+			t.Fatalf("expected unknown --fields error, got %q (raw: %v)", cmdtest.RenderCLIError(err), err)
+		}
+
+		_, rootConflict := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), prGroup)
+		if _, _, err := cmdtest.ExecuteCommand(rootConflict, "pr", "list", "--repo", "gitee/demo", "--full", "--compact"); err == nil || !strings.Contains(cmdtest.RenderCLIError(err), "--full conflicts with --compact") {
+			t.Fatalf("expected --full/--compact conflict error, got %q (raw: %v)", cmdtest.RenderCLIError(err), err)
+		}
+
+		// --fields id 在 text 模式下保留完整可读输出，并保大整数精度与 TOON omitempty 对齐
+		const bigPRPayload = `[
+			{"id":9007199254740993,"number":42,"state":"open","title":"Big ID PR","html_url":"https://gitee.com/gitee/demo/pulls/42"},
+			{"id":9007199254740994,"number":43,"state":"open","title":"No URL PR"}
+		]`
+		cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+			return cmdtest.JSONResponse(http.StatusOK, bigPRPayload), nil
+		})
+		_, rootText := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), prGroup)
+		textOut, _, err := cmdtest.ExecuteCommand(rootText, "pr", "list", "--repo", "gitee/demo", "--fields", "id")
+		if err != nil {
+			t.Fatalf("pr list text with --fields id error = %v", err)
+		}
+		if !strings.Contains(textOut, "#42\tBig ID PR\t[open]") {
+			t.Fatalf("expected complete text row with --fields id, got:\n%s", textOut)
+		}
+		_, rootBigID := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), prGroup)
+		bigIDOut, _, err := cmdtest.ExecuteCommand(rootBigID, "pr", "list", "--repo", "gitee/demo", "--fields", "id", "--json")
+		if err != nil {
+			t.Fatalf("pr list --fields id --json error = %v", err)
+		}
+		if !strings.Contains(bigIDOut, "9007199254740993") {
+			t.Fatalf("expected exact large int64 in JSON output, got:\n%s", bigIDOut)
+		}
+		_, rootToon := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), prGroup)
+		toonOut, _, err := cmdtest.ExecuteCommand(rootToon, "pr", "list", "--repo", "gitee/demo", "--fields", "number,html_url", "--format", "toon")
+		if err != nil {
+			t.Fatalf("pr list --format toon error = %v (%s)", err, cmdtest.RenderCLIError(err))
+		}
+		if !strings.Contains(toonOut, "42") || !strings.Contains(toonOut, "null") {
+			t.Fatalf("expected aligned TOON output, got:\n%s", toonOut)
+		}
+
+		// 分页边界零网络校验
+		called := false
+		cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+			called = true
+			return nil, nil
+		})
+		for _, tc := range []struct {
+			args []string
+			want string
+		}{
+			{args: []string{"pr", "list", "--repo", "gitee/demo", "--page", "-1"}, want: "--page must be non-negative"},
+			{args: []string{"pr", "list", "--repo", "gitee/demo", "--per-page", "101"}, want: "--per-page must not exceed 100"},
+		} {
+			_, rootBad := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), prGroup)
+			_, _, err := cmdtest.ExecuteCommand(rootBad, tc.args...)
+			if rendered := cmdtest.RenderCLIError(err); err == nil || !strings.Contains(rendered, tc.want) {
+				t.Fatalf("%v error = %q, want %q", tc.args, rendered, tc.want)
+			}
+		}
+		if called {
+			t.Fatal("pagination validation errors must not issue HTTP calls")
 		}
 	})
 }

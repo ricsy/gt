@@ -2,6 +2,7 @@ package pr
 
 import (
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 
@@ -32,12 +33,11 @@ func validatePRTargetState(state string) error {
 }
 
 type prListInput struct {
-	Repo  string `json:"repo,omitempty"`
-	State string `json:"state,omitempty"`
-}
-
-type prListOutput struct {
-	PullRequests []api.PullRequest `json:"pull_requests"`
+	Repo    string `json:"repo,omitempty"`
+	State   string `json:"state,omitempty"`
+	Page    int    `json:"page,omitempty"`
+	PerPage int    `json:"per_page,omitempty"`
+	surfacecli.OutputControl
 }
 
 type prNumberInput struct {
@@ -96,44 +96,95 @@ func SurfaceDeclarations() []surface.Declaration {
 }
 
 func prListDeclaration() surface.Declaration {
-	return surfacecli.DefineReadCommand(surfacecli.ReadSpec[prListInput, prListOutput]{
+	options := []surface.CLIOption{
+		surfacecli.RepoOption("owner/repo"),
+		{Name: "state", Description: "Filter by state: open, closed, merged, all", Kind: surface.CLIValueString, Default: string(api.PRStateOpen)},
+	}
+	options = append(options, surfacecli.PaginationOptions()...)
+	options = append(options, surfacecli.OutputProjectionOptions()...)
+	return surfacecli.DefineReadCommand(surfacecli.ReadSpec[prListInput, surfacecli.ProjectedOutput[any]]{
 		ID:      "pr.list",
 		Summary: "List pull requests",
 		Path:    []string{"pr", "list"},
-		Options: []surface.CLIOption{
-			surfacecli.RepoOption("owner/repo"),
-			{Name: "state", Description: "Filter by state: open, closed, merged, all", Kind: surface.CLIValueString, Default: string(api.PRStateOpen)},
-		},
+		Options: options,
 		Decode: func(values surface.CLIValues) (prListInput, error) {
 			return prListInput{
-				Repo:  surfacecli.StringOption(values.Options, "repo"),
-				State: surfacecli.StringOption(values.Options, "state"),
+				Repo:          surfacecli.StringOption(values.Options, "repo"),
+				State:         surfacecli.StringOption(values.Options, "state"),
+				Page:          surfacecli.IntOption(values.Options, "page"),
+				PerPage:       surfacecli.IntOption(values.Options, "per-page"),
+				OutputControl: surfacecli.DecodeOutputControl(values),
 			}, nil
 		},
-		Handler: func(input prListInput, execCtx surface.ExecutionContext) (prListOutput, error) {
-			owner, repo, client, err := cmdruntime.ResolveRepoClient(execCtx.ContextOrBackground(), input.Repo)
-			if err != nil {
-				return prListOutput{}, err
-			}
-			prs, err := client.ListPRs(owner, repo, api.ListPRsOptions{State: input.State})
-			if err != nil {
-				return prListOutput{}, err
-			}
-			return prListOutput{PullRequests: prs}, nil
-		},
-		RenderText: func(output prListOutput, context surface.CLITextContext) error {
-			if len(output.PullRequests) == 0 {
-				_, err := fmt.Fprintln(context.Writer, "No pull requests found")
+		Validate: func(input prListInput) error {
+			if err := surfacecli.ValidateOutputControl(input.OutputControl); err != nil {
 				return err
 			}
-			for _, pr := range output.PullRequests {
-				if _, err := fmt.Fprintf(context.Writer, "#%d\t%s\t[%s]\n", pr.Number, pr.Title, pr.State); err != nil {
-					return err
-				}
+			return surfacecli.ValidatePagination(input.Page, input.PerPage)
+		},
+		Handler: func(input prListInput, execCtx surface.ExecutionContext) (surfacecli.ProjectedOutput[any], error) {
+			page := input.Page
+			if page <= 0 {
+				page = 1
 			}
-			return nil
+			perPage := input.PerPage
+			if perPage <= 0 {
+				perPage = 20
+			}
+			owner, repo, client, err := cmdruntime.ResolveRepoClient(execCtx.ContextOrBackground(), input.Repo)
+			if err != nil {
+				return surfacecli.ProjectedOutput[any]{}, err
+			}
+			prs, err := client.ListPRs(owner, repo, api.ListPRsOptions{
+				State:   input.State,
+				Page:    page,
+				PerPage: perPage,
+			})
+			if err != nil {
+				return surfacecli.ProjectedOutput[any]{}, err
+			}
+			var result any
+			if input.Full {
+				result = surfacecli.NewPageResult(prs, page, perPage)
+			} else {
+				result = surfacecli.NewPageResult(cmdruntime.SummarizePRs(prs, input.Compact), page, perPage)
+			}
+			return surfacecli.WrapProjectedOutput(result, input.Fields)
+		},
+		RenderText: func(output surfacecli.ProjectedOutput[any], context surface.CLITextContext) error {
+			return renderPRListText(output.Value, context.Writer)
 		},
 	})
+}
+
+func renderPRListText(output any, w io.Writer) error {
+	switch typed := output.(type) {
+	case surfacecli.PageResult[cmdruntime.PRSummary]:
+		if len(typed.Items) == 0 {
+			_, err := fmt.Fprintln(w, "No pull requests found")
+			return err
+		}
+		for _, pr := range typed.Items {
+			if _, err := fmt.Fprintf(w, "#%d\t%s\t[%s]\n", pr.Number, pr.Title, pr.State); err != nil {
+				return err
+			}
+		}
+		return nil
+	case surfacecli.PageResult[api.PullRequest]:
+		if len(typed.Items) == 0 {
+			_, err := fmt.Fprintln(w, "No pull requests found")
+			return err
+		}
+		for _, pr := range typed.Items {
+			if _, err := fmt.Fprintf(w, "#%d\t%s\t[%s]\n", pr.Number, pr.Title, pr.State); err != nil {
+				return err
+			}
+		}
+		return nil
+	default:
+		_, err := fmt.Fprintln(w, "No pull requests found")
+		return err
+	}
 }
 
 func prViewDeclaration() surface.Declaration {

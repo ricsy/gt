@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	cobraadapter "github.com/ricsy/command-surface-go/adapter/cobra"
+	"github.com/ricsy/gt/internal/cmdruntime"
 	"github.com/ricsy/gt/internal/cmdtest"
 )
 
@@ -46,7 +47,7 @@ func TestIssueSubcommandsAndFlags(t *testing.T) {
 	if listCmd.Use != "list" {
 		t.Errorf("issue list Use = %q, want %q", listCmd.Use, "list")
 	}
-	cmdtest.AssertFlagsExist(t, listCmd, "repo", "owner", "state", "labels", "sort", "direction", "milestone", "assignee", "creator", "search", "limit")
+	cmdtest.AssertFlagsExist(t, listCmd, "repo", "owner", "state", "labels", "sort", "direction", "milestone", "assignee", "creator", "search", "limit", "page", "per-page", "fields", "full", "compact")
 
 	viewCmd := cmdtest.FindSubcommand(t, root, "issue", "view")
 	if viewCmd.Use != "view <number>" {
@@ -184,7 +185,7 @@ func TestIssueWorkflowContracts(t *testing.T) {
 		t.Run("json", func(t *testing.T) {
 			cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
 				q := req.URL.Query()
-				if q.Get("state") != "all" || q.Get("per_page") != "5" {
+				if q.Get("state") != "all" || q.Get("page") != "1" || q.Get("per_page") != "5" {
 					t.Fatalf("unexpected query: %s", req.URL.RawQuery)
 				}
 				return cmdtest.JSONResponse(http.StatusOK, `[{"number":"I101","state":"closed","title":"Done","user":{"login":"alice"}}]`), nil
@@ -196,15 +197,20 @@ func TestIssueWorkflowContracts(t *testing.T) {
 				t.Fatalf("issue list --json error = %v", err)
 			}
 			var parsed struct {
-				Issues []struct {
+				Items []struct {
 					Number string `json:"number"`
 					State  string `json:"state"`
-				} `json:"issues"`
+					User   string `json:"user"`
+				} `json:"items"`
+				Count   int  `json:"count"`
+				Page    int  `json:"page"`
+				PerPage int  `json:"per_page"`
+				HasMore bool `json:"has_more"`
 			}
 			if err := json.Unmarshal([]byte(stdout), &parsed); err != nil {
 				t.Fatalf("unmarshal json output: %v\nraw: %s", err, stdout)
 			}
-			if len(parsed.Issues) != 1 || parsed.Issues[0].Number != "I101" || parsed.Issues[0].State != "closed" {
+			if parsed.Count != 1 || parsed.Page != 1 || parsed.PerPage != 5 || parsed.HasMore || len(parsed.Items) != 1 || parsed.Items[0].Number != "I101" || parsed.Items[0].State != "closed" || parsed.Items[0].User != "alice" {
 				t.Fatalf("unexpected json payload: %+v", parsed)
 			}
 		})
@@ -517,5 +523,290 @@ func TestIssueWorkflowContracts(t *testing.T) {
 				t.Fatalf("unexpected stdout: %q", stdout)
 			}
 		})
+	})
+
+	t.Run("issue workflow supports unified --repo owner/repo across list view create state comment", func(t *testing.T) {
+		cmdtest.IsolateConfigDir(t)
+		var calls []string
+		cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+			calls = append(calls, req.Method+" "+req.URL.Path)
+			switch req.Method + " " + req.URL.Path {
+			case "GET /api/v5/repos/gitee/demo/issues":
+				return cmdtest.JSONResponse(http.StatusOK, `[{"number":"I200","state":"open","title":"Unified repo","user":{"login":"alice"}}]`), nil
+			case "GET /api/v5/repos/gitee/demo/issues/I200":
+				return cmdtest.JSONResponse(http.StatusOK, `{"number":"I200","state":"open","title":"Unified repo","body":"Details","comments":0,"created_at":"2026-01-01T00:00:00Z","user":{"login":"alice"}}`), nil
+			case "POST /api/v5/repos/gitee/issues":
+				return cmdtest.JSONResponse(http.StatusCreated, `{"number":"I201","title":"Created via unified repo","html_url":"https://gitee.com/gitee/demo/issues/I201"}`), nil
+			case "PATCH /api/v5/repos/gitee/issues/I201":
+				return cmdtest.JSONResponse(http.StatusOK, `{"number":"I201","state":"closed"}`), nil
+			case "POST /api/v5/repos/gitee/demo/issues/I201/comments":
+				return cmdtest.JSONResponse(http.StatusCreated, `{"id":99,"body":"Done"}`), nil
+			default:
+				t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
+				return nil, nil
+			}
+		})
+
+		run := func(args ...string) string {
+			t.Helper()
+			_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), issueGroup)
+			stdout, _, err := cmdtest.ExecuteCommand(root, args...)
+			if err != nil {
+				t.Fatalf("%v error = %v", args, err)
+			}
+			return stdout
+		}
+
+		if out := run("issue", "list", "--repo", "gitee/demo"); !strings.Contains(out, "#I200 [open] Unified repo (by alice)") {
+			t.Fatalf("unexpected list stdout: %q", out)
+		}
+		if out := run("issue", "view", "I200", "--repo", "gitee/demo"); !strings.Contains(out, "#I200 Unified repo") {
+			t.Fatalf("unexpected view stdout: %q", out)
+		}
+		if out := run("issue", "create", "--repo", "gitee/demo", "--title", "Created via unified repo"); !strings.Contains(out, "#I201") {
+			t.Fatalf("unexpected create stdout: %q", out)
+		}
+		if out := run("issue", "state", "I201", "--repo", "gitee/demo", "--state", "closed"); !strings.Contains(out, "Issue #I201 state set to closed") {
+			t.Fatalf("unexpected state stdout: %q", out)
+		}
+		if out := run("issue", "comment", "I201", "--repo", "gitee/demo", "--body", "Done"); !strings.Contains(out, "ID: 99") {
+			t.Fatalf("unexpected comment stdout: %q", out)
+		}
+		if len(calls) != 5 {
+			t.Fatalf("expected 5 API calls, got %v", calls)
+		}
+	})
+
+	t.Run("issue list pagination summary projection and output control validation", func(t *testing.T) {
+		cmdtest.IsolateConfigDir(t)
+		const fullIssuePayload = `[{
+			"id": 1001,
+			"number": "I300",
+			"state": "open",
+			"title": "Large issue payload",
+			"body": "Very long markdown body that should be omitted from default summary output to save tokens across agent workflows.",
+			"html_url": "https://gitee.com/gitee/demo/issues/I300",
+			"url": "https://gitee.com/api/v5/repos/gitee/demo/issues/I300",
+			"repository_url": "https://gitee.com/api/v5/repos/gitee/demo",
+			"labels_url": "https://gitee.com/api/v5/repos/gitee/demo/issues/I300/labels{/name}",
+			"comments_url": "https://gitee.com/api/v5/repos/gitee/demo/issues/I300/comments",
+			"comments": 3,
+			"created_at": "2026-01-01T00:00:00Z",
+			"updated_at": "2026-01-02T00:00:00Z",
+			"user": {"id": 1, "login": "alice", "name": "Alice", "avatar_url": "https://gitee.com/assets/avatar.png", "html_url": "https://gitee.com/alice"},
+			"assignee": {"id": 2, "login": "bob", "name": "Bob"},
+			"labels": [{"id": 10, "name": "bug", "color": "ff0000"}],
+			"milestone": {"id": 20, "number": 1, "title": "v1.0"}
+		}]`
+
+		cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+			if req.URL.Query().Get("page") != "2" || req.URL.Query().Get("per_page") != "1" {
+				t.Fatalf("unexpected pagination query: %s", req.URL.RawQuery)
+			}
+			return cmdtest.JSONResponse(http.StatusOK, fullIssuePayload), nil
+		})
+
+		_, rootSummary := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), issueGroup)
+		summaryOut, _, err := cmdtest.ExecuteCommand(rootSummary, "issue", "list", "--repo", "gitee/demo", "--page", "2", "--per-page", "1", "--json")
+		if err != nil {
+			t.Fatalf("summary error = %v", err)
+		}
+
+		_, rootFull := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), issueGroup)
+		fullOut, _, err := cmdtest.ExecuteCommand(rootFull, "issue", "list", "--repo", "gitee/demo", "--page", "2", "--per-page", "1", "--full", "--json")
+		if err != nil {
+			t.Fatalf("full error = %v", err)
+		}
+
+		if len(summaryOut) >= len(fullOut) {
+			t.Fatalf("expected summary JSON (%d bytes) to be smaller than --full (%d bytes)", len(summaryOut), len(fullOut))
+		}
+		var summaryEnv struct {
+			Items    []map[string]any `json:"items"`
+			Count    int              `json:"count"`
+			Page     int              `json:"page"`
+			PerPage  int              `json:"per_page"`
+			HasMore  bool             `json:"has_more"`
+			NextPage int              `json:"next_page"`
+		}
+		if err := json.Unmarshal([]byte(summaryOut), &summaryEnv); err != nil {
+			t.Fatalf("unmarshal summary output: %v\nraw: %s", err, summaryOut)
+		}
+		if summaryEnv.Count != 1 || summaryEnv.Page != 2 || summaryEnv.PerPage != 1 || !summaryEnv.HasMore || summaryEnv.NextPage != 3 {
+			t.Fatalf("expected pagination metadata in summary output: %+v", summaryEnv)
+		}
+
+		_, rootCompact := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), issueGroup)
+		compactOut, _, err := cmdtest.ExecuteCommand(rootCompact, "issue", "list", "--repo", "gitee/demo", "--page", "2", "--per-page", "1", "--compact", "--json")
+		if err != nil {
+			t.Fatalf("compact error = %v", err)
+		}
+		if strings.Contains(compactOut, "html_url") {
+			t.Fatalf("expected --compact to omit html_url: %s", compactOut)
+		}
+
+		_, rootFields := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), issueGroup)
+		fieldsOut, _, err := cmdtest.ExecuteCommand(rootFields, "issue", "list", "--repo", "gitee/demo", "--page", "2", "--per-page", "1", "--fields", "number,title", "--json")
+		if err != nil {
+			t.Fatalf("--fields error = %v", err)
+		}
+		var projected struct {
+			Items    []map[string]any `json:"items"`
+			NextPage int              `json:"next_page"`
+		}
+		if err := json.Unmarshal([]byte(fieldsOut), &projected); err != nil {
+			t.Fatalf("unmarshal projected: %v\nraw: %s", err, fieldsOut)
+		}
+		if projected.NextPage != 3 || len(projected.Items) != 1 || len(projected.Items[0]) != 2 || projected.Items[0]["number"] != "I300" || projected.Items[0]["title"] != "Large issue payload" {
+			t.Fatalf("unexpected projected payload: %+v", projected)
+		}
+
+		_, rootUnknownField := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), issueGroup)
+		if _, _, err := cmdtest.ExecuteCommand(rootUnknownField, "issue", "list", "--repo", "gitee/demo", "--page", "2", "--per-page", "1", "--fields", "no_such_field", "--json"); err == nil || !strings.Contains(cmdtest.RenderCLIError(err), "available fields:") {
+			t.Fatalf("expected unknown --fields error, got %q (raw: %v)", cmdtest.RenderCLIError(err), err)
+		}
+
+		_, rootConflict := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), issueGroup)
+		if _, _, err := cmdtest.ExecuteCommand(rootConflict, "issue", "list", "--repo", "gitee/demo", "--full", "--compact"); err == nil || !strings.Contains(cmdtest.RenderCLIError(err), "--full conflicts with --compact") {
+			t.Fatalf("expected --full/--compact conflict error, got %q (raw: %v)", cmdtest.RenderCLIError(err), err)
+		}
+
+		_, rootPerPageConflict := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), issueGroup)
+		if _, _, err := cmdtest.ExecuteCommand(rootPerPageConflict, "issue", "list", "--repo", "gitee/demo", "--per-page", "20", "--limit", "5"); err == nil || !strings.Contains(cmdtest.RenderCLIError(err), "conflicts with --limit") {
+			t.Fatalf("expected --per-page/--limit conflict error, got %q (raw: %v)", cmdtest.RenderCLIError(err), err)
+		}
+	})
+
+	t.Run("issue list preserves text output with --fields handles omitempty toon and large int64", func(t *testing.T) {
+		cmdtest.IsolateConfigDir(t)
+		const payload = `[
+			{"id":9007199254740993,"number":"I501","state":"open","title":"With assignee","user":{"login":"alice"},"assignee":{"login":"bob"}},
+			{"id":9007199254740994,"number":"I502","state":"open","title":"No assignee","user":{"login":"carol"}}
+		]`
+		cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+			return cmdtest.JSONResponse(http.StatusOK, payload), nil
+		})
+
+		_, rootText := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), issueGroup)
+		textOut, _, err := cmdtest.ExecuteCommand(rootText, "issue", "list", "--repo", "gitee/demo", "--fields", "id")
+		if err != nil {
+			t.Fatalf("text with --fields id error = %v", err)
+		}
+		if !strings.Contains(textOut, "#I501 [open] With assignee (by alice)") || !strings.Contains(textOut, "#I502 [open] No assignee (by carol)") {
+			t.Fatalf("expected complete human-readable rows even with --fields id, got:\n%s", textOut)
+		}
+
+		_, rootBigInt := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), issueGroup)
+		bigIntJSON, _, err := cmdtest.ExecuteCommand(rootBigInt, "issue", "list", "--repo", "gitee/demo", "--fields", "id", "--json")
+		if err != nil {
+			t.Fatalf("big int --fields id --json error = %v", err)
+		}
+		if !strings.Contains(bigIntJSON, "9007199254740993") || !strings.Contains(bigIntJSON, "9007199254740994") {
+			t.Fatalf("expected exact int64 > 2^53 without float precision loss, got:\n%s", bigIntJSON)
+		}
+
+		_, rootToon := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), issueGroup)
+		toonOut, _, err := cmdtest.ExecuteCommand(rootToon, "issue", "list", "--repo", "gitee/demo", "--fields", "number,assignee", "--format", "toon")
+		if err != nil {
+			t.Fatalf("--fields number,assignee --format toon error = %v (%s)", err, cmdtest.RenderCLIError(err))
+		}
+		if !strings.Contains(toonOut, "I501") || !strings.Contains(toonOut, "bob") || !strings.Contains(toonOut, "I502") || !strings.Contains(toonOut, "null") {
+			t.Fatalf("expected aligned TOON table output with omitempty null fill, got:\n%s", toonOut)
+		}
+	})
+
+	t.Run("issue list rejects negative page and out-of-bounds per-page with zero network", func(t *testing.T) {
+		cmdtest.IsolateConfigDir(t)
+		called := false
+		cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+			called = true
+			return nil, nil
+		})
+		cases := []struct {
+			name string
+			args []string
+			want string
+		}{
+			{name: "negative_page", args: []string{"issue", "list", "--repo", "gitee/demo", "--page", "-1"}, want: "--page must be non-negative"},
+			{name: "per_page_over_100", args: []string{"issue", "list", "--repo", "gitee/demo", "--per-page", "101"}, want: "--per-page must not exceed 100"},
+			{name: "limit_over_100", args: []string{"issue", "list", "--repo", "gitee/demo", "--limit", "101"}, want: "--limit must not exceed 100"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), issueGroup)
+				_, _, err := cmdtest.ExecuteCommand(root, tc.args...)
+				if rendered := cmdtest.RenderCLIError(err); err == nil || !strings.Contains(rendered, tc.want) {
+					t.Fatalf("%v error = %q (raw: %v), want substring %q", tc.args, rendered, err, tc.want)
+				}
+			})
+		}
+		if called {
+			t.Fatal("pagination validation errors must not issue HTTP calls")
+		}
+	})
+
+	t.Run("issue mutating dry-run validates explicit owner/repo conflicts org scope and plan summary", func(t *testing.T) {
+		cmdtest.IsolateConfigDir(t)
+		called := false
+		cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+			called = true
+			return nil, nil
+		})
+
+		t.Run("rejects_conflicts_and_lone_owner", func(t *testing.T) {
+			cases := []struct {
+				name string
+				args []string
+				want string
+			}{
+				{name: "create_conflict", args: []string{"issue", "create", "-o", "alice", "-r", "gitee/demo", "--title", "Bug", "--dry-run"}, want: "conflicts with --repo"},
+				{name: "create_lone_owner", args: []string{"issue", "create", "-o", "alice", "--title", "Bug", "--dry-run"}, want: "--repo is required when --owner is specified"},
+				{name: "state_conflict", args: []string{"issue", "state", "I100", "-o", "alice", "-r", "gitee/demo", "--state", "closed", "--dry-run"}, want: "conflicts with --repo"},
+				{name: "state_lone_owner", args: []string{"issue", "state", "I100", "-o", "alice", "--state", "closed", "--dry-run"}, want: "--repo is required when --owner is specified"},
+				{name: "comment_conflict", args: []string{"issue", "comment", "I100", "-o", "alice", "-r", "gitee/demo", "--body", "hi", "--dry-run"}, want: "conflicts with --repo"},
+				{name: "comment_lone_owner", args: []string{"issue", "comment", "I100", "-o", "alice", "--body", "hi", "--dry-run"}, want: "--repo is required when --owner is specified"},
+			}
+			for _, tc := range cases {
+				t.Run(tc.name, func(t *testing.T) {
+					_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), issueGroup)
+					_, _, err := cmdtest.ExecuteCommand(root, tc.args...)
+					if rendered := cmdtest.RenderCLIError(err); err == nil || !strings.Contains(rendered, tc.want) {
+						t.Fatalf("%v error = %q (raw: %v), want substring %q", tc.args, rendered, err, tc.want)
+					}
+				})
+			}
+		})
+
+		t.Run("rejects_org_scope_violation_on_dry_run", func(t *testing.T) {
+			t.Setenv("GT_REPO_SCOPE_MODE", cmdruntime.RepoScopeModeOrg)
+			t.Setenv("GT_REPO_SCOPE_NAMESPACE", "gitee")
+
+			for _, args := range [][]string{
+				{"issue", "create", "--repo", "other/demo", "--title", "Bug", "--dry-run"},
+				{"issue", "state", "I100", "-o", "other", "-r", "demo", "--state", "closed", "--dry-run"},
+				{"issue", "comment", "I100", "--repo", "other/demo", "--body", "hi", "--dry-run"},
+			} {
+				_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), issueGroup)
+				_, _, err := cmdtest.ExecuteCommand(root, args...)
+				if err == nil {
+					t.Fatalf("%v expected org scope error on --dry-run, got nil", args)
+				}
+			}
+		})
+
+		t.Run("plan_summary_avoids_duplicate_owner_prefix", func(t *testing.T) {
+			_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), issueGroup)
+			stdout, _, err := cmdtest.ExecuteCommand(root, "issue", "create", "-o", "gitee", "-r", "gitee/demo", "--title", "Check", "--dry-run")
+			if err != nil {
+				t.Fatalf("issue create dry-run error = %v", err)
+			}
+			if !strings.Contains(stdout, `Create issue "Check" in gitee/demo`) || strings.Contains(stdout, "gitee/gitee/demo") {
+				t.Fatalf("unexpected plan summary: %q", stdout)
+			}
+		})
+
+		if called {
+			t.Fatal("dry-run validation checks must not issue HTTP calls")
+		}
 	})
 }

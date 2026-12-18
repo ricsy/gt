@@ -34,6 +34,9 @@ func TestConfigSurfaceCommands(t *testing.T) {
 	if err := root.Execute(); err != nil {
 		t.Fatalf("config set error = %v", err)
 	}
+	if buf.String() != "Set default_repo = gitee/demo\n" {
+		t.Fatalf("config set stdout = %q, want %q", buf.String(), "Set default_repo = gitee/demo\n")
+	}
 
 	buf.Reset()
 	root.SetArgs([]string{"config", "get", "default_repo"})
@@ -83,9 +86,13 @@ func TestConfigCommandContract(t *testing.T) {
 			{"repo_scope_namespace", "gitee"},
 		}
 		for _, pair := range pairs {
-			_, runSet := newRoot(t)
+			outSet, runSet := newRoot(t)
 			if err := runSet("config", "set", pair[0], pair[1]); err != nil {
 				t.Fatalf("config set %s error = %v", pair[0], err)
+			}
+			wantSet := "Set " + pair[0] + " = " + pair[1] + "\n"
+			if outSet.String() != wantSet {
+				t.Fatalf("config set %s stdout = %q, want %q", pair[0], outSet.String(), wantSet)
 			}
 
 			outGet, runGet := newRoot(t)

@@ -13,8 +13,8 @@ import (
 )
 
 type issueListInput struct {
-	Owner     string `json:"owner"`
-	Repo      string `json:"repo"`
+	Owner     string `json:"owner,omitempty"`
+	Repo      string `json:"repo,omitempty"`
 	State     string `json:"state,omitempty"`
 	Labels    string `json:"labels,omitempty"`
 	Sort      string `json:"sort,omitempty"`
@@ -23,11 +23,10 @@ type issueListInput struct {
 	Assignee  string `json:"assignee,omitempty"`
 	Creator   string `json:"creator,omitempty"`
 	Search    string `json:"search,omitempty"`
+	Page      int    `json:"page,omitempty"`
+	PerPage   int    `json:"per_page,omitempty"`
 	Limit     int    `json:"limit,omitempty"`
-}
-
-type issueListOutput struct {
-	Issues []api.Issue `json:"issues"`
+	surfacecli.OutputControl
 }
 
 type issueViewInput struct {
@@ -96,34 +95,57 @@ func issueListDeclaration() surface.Declaration {
 		surface.CLIOption{Name: "assignee", Description: "Filter by assignee", Kind: surface.CLIValueString},
 		surface.CLIOption{Name: "creator", Description: "Filter by creator", Kind: surface.CLIValueString},
 		surface.CLIOption{Name: "search", Description: "Search keyword", Kind: surface.CLIValueString},
-		surface.CLIOption{Name: "limit", Shorthand: "l", Description: "Maximum number of issues to list", Kind: surface.CLIValueInt, Default: 10},
+		surface.CLIOption{Name: "limit", Shorthand: "l", Description: "Alias for --per-page (default 10)", Kind: surface.CLIValueInt},
 	)
-	return surfacecli.DefineReadCommand(surfacecli.ReadSpec[issueListInput, issueListOutput]{
+	options = append(options, surfacecli.PaginationOptions()...)
+	options = append(options, surfacecli.OutputProjectionOptions()...)
+	return surfacecli.DefineReadCommand(surfacecli.ReadSpec[issueListInput, surfacecli.ProjectedOutput[any]]{
 		ID:      "issue.list",
 		Summary: "List issues",
 		Path:    []string{"issue", "list"},
 		Options: options,
 		Decode: func(values surface.CLIValues) (issueListInput, error) {
 			return issueListInput{
-				Owner:     surfacecli.StringOption(values.Options, "owner"),
-				Repo:      surfacecli.StringOption(values.Options, "repo"),
-				State:     surfacecli.StringOption(values.Options, "state"),
-				Labels:    surfacecli.StringOption(values.Options, "labels"),
-				Sort:      surfacecli.StringOption(values.Options, "sort"),
-				Direction: surfacecli.StringOption(values.Options, "direction"),
-				Milestone: surfacecli.StringOption(values.Options, "milestone"),
-				Assignee:  surfacecli.StringOption(values.Options, "assignee"),
-				Creator:   surfacecli.StringOption(values.Options, "creator"),
-				Search:    surfacecli.StringOption(values.Options, "search"),
-				Limit:     surfacecli.IntOption(values.Options, "limit"),
+				Owner:         surfacecli.StringOption(values.Options, "owner"),
+				Repo:          surfacecli.StringOption(values.Options, "repo"),
+				State:         surfacecli.StringOption(values.Options, "state"),
+				Labels:        surfacecli.StringOption(values.Options, "labels"),
+				Sort:          surfacecli.StringOption(values.Options, "sort"),
+				Direction:     surfacecli.StringOption(values.Options, "direction"),
+				Milestone:     surfacecli.StringOption(values.Options, "milestone"),
+				Assignee:      surfacecli.StringOption(values.Options, "assignee"),
+				Creator:       surfacecli.StringOption(values.Options, "creator"),
+				Search:        surfacecli.StringOption(values.Options, "search"),
+				Page:          surfacecli.IntOption(values.Options, "page"),
+				PerPage:       surfacecli.IntOption(values.Options, "per-page"),
+				Limit:         surfacecli.IntOption(values.Options, "limit"),
+				OutputControl: surfacecli.DecodeOutputControl(values),
 			}, nil
 		},
-		Handler: func(input issueListInput, execCtx surface.ExecutionContext) (issueListOutput, error) {
-			client, err := cmdruntime.GetClient(execCtx.ContextOrBackground())
-			if err != nil {
-				return issueListOutput{}, err
+		Validate: func(input issueListInput) error {
+			if err := surfacecli.ValidateOutputControl(input.OutputControl); err != nil {
+				return err
 			}
-			issues, err := client.ListIssues(input.Owner, input.Repo, api.ListIssuesOptions{
+			if err := surfacecli.ValidatePagination(input.Page, input.PerPage); err != nil {
+				return err
+			}
+			_, err := surfacecli.ResolvePerPage(input.PerPage, input.Limit, 10)
+			return err
+		},
+		Handler: func(input issueListInput, execCtx surface.ExecutionContext) (surfacecli.ProjectedOutput[any], error) {
+			perPage, err := surfacecli.ResolvePerPage(input.PerPage, input.Limit, 10)
+			if err != nil {
+				return surfacecli.ProjectedOutput[any]{}, err
+			}
+			page := input.Page
+			if page <= 0 {
+				page = 1
+			}
+			owner, repoName, client, err := cmdruntime.ResolveOwnerRepoClient(execCtx.ContextOrBackground(), input.Owner, input.Repo)
+			if err != nil {
+				return surfacecli.ProjectedOutput[any]{}, err
+			}
+			issues, err := client.ListIssues(owner, repoName, api.ListIssuesOptions{
 				State:     input.State,
 				Labels:    input.Labels,
 				Sort:      input.Sort,
@@ -132,27 +154,54 @@ func issueListDeclaration() surface.Declaration {
 				Assignee:  input.Assignee,
 				Creator:   input.Creator,
 				Q:         input.Search,
-				Page:      1,
-				PerPage:   input.Limit,
+				Page:      page,
+				PerPage:   perPage,
 			})
 			if err != nil {
-				return issueListOutput{}, fmt.Errorf("failed to list issues: %w", err)
+				return surfacecli.ProjectedOutput[any]{}, fmt.Errorf("failed to list issues: %w", err)
 			}
-			return issueListOutput{Issues: issues}, nil
+			var result any
+			if input.Full {
+				result = surfacecli.NewPageResult(issues, page, perPage)
+			} else {
+				result = surfacecli.NewPageResult(cmdruntime.SummarizeIssues(issues, input.Compact), page, perPage)
+			}
+			return surfacecli.WrapProjectedOutput(result, input.Fields)
 		},
-		RenderText: func(output issueListOutput, context surface.CLITextContext) error {
-			if len(output.Issues) == 0 {
-				_, err := fmt.Fprintln(context.Writer, "No issues found")
-				return err
-			}
-			for _, issue := range output.Issues {
-				if _, err := fmt.Fprintf(context.Writer, "#%s [%s] %s (by %s)\n", issue.Number, issue.State, issue.Title, issue.User.Login); err != nil {
-					return err
-				}
-			}
-			return nil
+		RenderText: func(output surfacecli.ProjectedOutput[any], context surface.CLITextContext) error {
+			return renderIssueListText(output.Value, context.Writer)
 		},
 	})
+}
+
+func renderIssueListText(output any, w io.Writer) error {
+	switch typed := output.(type) {
+	case surfacecli.PageResult[cmdruntime.IssueSummary]:
+		if len(typed.Items) == 0 {
+			_, err := fmt.Fprintln(w, "No issues found")
+			return err
+		}
+		for _, issue := range typed.Items {
+			if _, err := fmt.Fprintf(w, "#%s [%s] %s (by %s)\n", issue.Number, issue.State, issue.Title, issue.User); err != nil {
+				return err
+			}
+		}
+		return nil
+	case surfacecli.PageResult[api.Issue]:
+		if len(typed.Items) == 0 {
+			_, err := fmt.Fprintln(w, "No issues found")
+			return err
+		}
+		for _, issue := range typed.Items {
+			if _, err := fmt.Fprintf(w, "#%s [%s] %s (by %s)\n", issue.Number, issue.State, issue.Title, issue.User.Login); err != nil {
+				return err
+			}
+		}
+		return nil
+	default:
+		_, err := fmt.Fprintln(w, "No issues found")
+		return err
+	}
 }
 
 func issueViewDeclaration() surface.Declaration {
@@ -172,18 +221,18 @@ func issueViewDeclaration() surface.Declaration {
 			}, nil
 		},
 		Handler: func(input issueViewInput, execCtx surface.ExecutionContext) (issueViewOutput, error) {
-			client, err := cmdruntime.GetClient(execCtx.ContextOrBackground())
+			owner, repoName, client, err := cmdruntime.ResolveOwnerRepoClient(execCtx.ContextOrBackground(), input.Owner, input.Repo)
 			if err != nil {
 				return issueViewOutput{}, err
 			}
-			issue, err := client.GetIssue(input.Owner, input.Repo, input.Number)
+			issue, err := client.GetIssue(owner, repoName, input.Number)
 			if err != nil {
 				return issueViewOutput{}, fmt.Errorf("failed to get issue: %w", err)
 			}
 			var comments []api.IssueComment
 			var commentsWarning string
 			if issue.Comments > 0 {
-				loaded, err := client.ListIssueComments(input.Owner, input.Repo, input.Number)
+				loaded, err := client.ListIssueComments(owner, repoName, input.Number)
 				if err != nil {
 					commentsWarning = err.Error()
 				} else if len(loaded) > 0 {
@@ -239,15 +288,18 @@ func issueCreateDeclaration() surface.Declaration {
 				Body:  surfacecli.StringOption(values.Options, "body"),
 			}, nil
 		},
+		Validate: func(input issueCreateInput) error {
+			return cmdruntime.ValidateExplicitOwnerRepo(input.Owner, input.Repo)
+		},
 		PlanSummary: func(input issueCreateInput) string {
-			return fmt.Sprintf("Create issue %q in %s/%s", input.Title, input.Owner, input.Repo)
+			return fmt.Sprintf("Create issue %q in %s", input.Title, cmdruntime.FormatRepoTarget(input.Owner, input.Repo))
 		},
 		Execute: func(input issueCreateInput, execCtx surface.ExecutionContext) (*api.Issue, error) {
-			client, err := cmdruntime.GetClient(execCtx.ContextOrBackground())
+			owner, repoName, client, err := cmdruntime.ResolveOwnerRepoClient(execCtx.ContextOrBackground(), input.Owner, input.Repo)
 			if err != nil {
 				return nil, err
 			}
-			issue, err := client.CreateIssue(input.Owner, input.Repo, input.Title, input.Body)
+			issue, err := client.CreateIssue(owner, repoName, input.Title, input.Body)
 			if err != nil {
 				return nil, fmt.Errorf("failed to create issue: %w", err)
 			}
@@ -372,6 +424,9 @@ func readIssueBody(stdin io.Reader, path string) (string, error) {
 }
 
 func validateIssueStateInput(input issueStateInput) error {
+	if err := cmdruntime.ValidateExplicitOwnerRepo(input.Owner, input.Repo); err != nil {
+		return err
+	}
 	if strings.TrimSpace(input.Number) == "" {
 		return fmt.Errorf("issue number cannot be empty")
 	}
@@ -405,14 +460,14 @@ func issueStateDeclaration() surface.Declaration {
 		},
 		Validate: validateIssueStateInput,
 		PlanSummary: func(input issueStateInput) string {
-			return fmt.Sprintf("Set issue #%s state to %s", input.Number, input.State)
+			return fmt.Sprintf("Set issue #%s state to %s in %s", input.Number, input.State, cmdruntime.FormatRepoTarget(input.Owner, input.Repo))
 		},
 		Execute: func(input issueStateInput, execCtx surface.ExecutionContext) (*api.Issue, error) {
-			client, err := cmdruntime.GetClient(execCtx.ContextOrBackground())
+			owner, repoName, client, err := cmdruntime.ResolveOwnerRepoClient(execCtx.ContextOrBackground(), input.Owner, input.Repo)
 			if err != nil {
 				return nil, err
 			}
-			issue, err := client.UpdateIssueState(input.Owner, input.Repo, input.Number, api.IssueState(input.State))
+			issue, err := client.UpdateIssueState(owner, repoName, input.Number, api.IssueState(input.State))
 			if err != nil {
 				return nil, fmt.Errorf("failed to update issue state: %w", err)
 			}
@@ -448,15 +503,18 @@ func issueCommentDeclaration() surface.Declaration {
 				Body:   surfacecli.StringOption(values.Options, "body"),
 			}, nil
 		},
+		Validate: func(input issueCommentInput) error {
+			return cmdruntime.ValidateExplicitOwnerRepo(input.Owner, input.Repo)
+		},
 		PlanSummary: func(input issueCommentInput) string {
-			return fmt.Sprintf("Add comment to issue #%s", input.Number)
+			return fmt.Sprintf("Add comment to issue #%s in %s", input.Number, cmdruntime.FormatRepoTarget(input.Owner, input.Repo))
 		},
 		Execute: func(input issueCommentInput, execCtx surface.ExecutionContext) (*api.IssueComment, error) {
-			client, err := cmdruntime.GetClient(execCtx.ContextOrBackground())
+			owner, repoName, client, err := cmdruntime.ResolveOwnerRepoClient(execCtx.ContextOrBackground(), input.Owner, input.Repo)
 			if err != nil {
 				return nil, err
 			}
-			comment, err := client.CreateIssueComment(input.Owner, input.Repo, input.Number, input.Body)
+			comment, err := client.CreateIssueComment(owner, repoName, input.Number, input.Body)
 			if err != nil {
 				return nil, fmt.Errorf("failed to add comment: %w", err)
 			}

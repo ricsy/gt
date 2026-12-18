@@ -29,7 +29,7 @@ func TestReleaseSurfaceCommands(t *testing.T) {
 	if listCmd.Use != "list" {
 		t.Errorf("expected use 'list', got %s", listCmd.Use)
 	}
-	cmdtest.AssertFlagsExist(t, listCmd, "repo")
+	cmdtest.AssertFlagsExist(t, listCmd, "repo", "page", "per-page", "fields", "full", "compact")
 
 	viewCmd := cmdtest.FindSubcommand(t, root, "release", "view")
 	if viewCmd.Use != "view <tag>" {
@@ -90,6 +90,143 @@ func TestReleaseWorkflowContracts(t *testing.T) {
 			}
 			if stdout != "" {
 				t.Fatalf("expected empty stdout for empty release list, got %q", stdout)
+			}
+		})
+
+		t.Run("list_pagination_summary_and_projection", func(t *testing.T) {
+			const fullReleasePayload = `[{
+				"id": 501,
+				"tag_name": "v2.0.0",
+				"name": "Release 2.0",
+				"body": "Long changelog body omitted in default release summary output to reduce token usage.",
+				"prerelease": false,
+				"target_commitish": "main",
+				"created_at": "2026-02-01T00:00:00Z",
+				"assets": [{"name":"gt_linux.tar.gz","browser_download_url":"https://gitee.com/gitee/demo/releases/download/v2.0.0/gt_linux.tar.gz"}]
+			}]`
+			cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+				q := req.URL.Query()
+				if q.Get("page") != "2" || q.Get("per_page") != "1" {
+					t.Fatalf("unexpected query: %s", req.URL.RawQuery)
+				}
+				return cmdtest.JSONResponse(http.StatusOK, fullReleasePayload), nil
+			})
+
+			_, rootSummary := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), releaseGroup)
+			summaryOut, _, err := cmdtest.ExecuteCommand(rootSummary, "release", "list", "--repo", "gitee/demo", "--page", "2", "--per-page", "1", "--json")
+			if err != nil {
+				t.Fatalf("release list --json error = %v", err)
+			}
+
+			_, rootFull := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), releaseGroup)
+			fullOut, _, err := cmdtest.ExecuteCommand(rootFull, "release", "list", "--repo", "gitee/demo", "--page", "2", "--per-page", "1", "--full", "--json")
+			if err != nil {
+				t.Fatalf("release list --full --json error = %v", err)
+			}
+
+			if len(summaryOut) >= len(fullOut) {
+				t.Fatalf("expected summary JSON (%d bytes) smaller than --full (%d bytes)", len(summaryOut), len(fullOut))
+			}
+			var summaryEnv struct {
+				Items []struct {
+					AssetCount int `json:"asset_count"`
+				} `json:"items"`
+				Count    int  `json:"count"`
+				Page     int  `json:"page"`
+				PerPage  int  `json:"per_page"`
+				HasMore  bool `json:"has_more"`
+				NextPage int  `json:"next_page"`
+			}
+			if err := json.Unmarshal([]byte(summaryOut), &summaryEnv); err != nil {
+				t.Fatalf("unmarshal summary output: %v\nraw: %s", err, summaryOut)
+			}
+			if summaryEnv.Count != 1 || summaryEnv.Page != 2 || summaryEnv.PerPage != 1 || !summaryEnv.HasMore || summaryEnv.NextPage != 3 || len(summaryEnv.Items) != 1 || summaryEnv.Items[0].AssetCount != 1 {
+				t.Fatalf("unexpected summary JSON: %+v (raw: %s)", summaryEnv, summaryOut)
+			}
+
+			_, rootCompact := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), releaseGroup)
+			compactOut, _, err := cmdtest.ExecuteCommand(rootCompact, "release", "list", "--repo", "gitee/demo", "--page", "2", "--per-page", "1", "--compact", "--json")
+			if err != nil {
+				t.Fatalf("release list --compact --json error = %v", err)
+			}
+			if strings.Contains(compactOut, "target_commitish") {
+				t.Fatalf("expected --compact to omit target_commitish: %s", compactOut)
+			}
+
+			_, rootFields := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), releaseGroup)
+			fieldsOut, _, err := cmdtest.ExecuteCommand(rootFields, "release", "list", "--repo", "gitee/demo", "--page", "2", "--per-page", "1", "--fields", "tag_name,name", "--json")
+			if err != nil {
+				t.Fatalf("release list --fields error = %v", err)
+			}
+			var projected struct {
+				Items []map[string]any `json:"items"`
+			}
+			if err := json.Unmarshal([]byte(fieldsOut), &projected); err != nil {
+				t.Fatalf("unmarshal projected: %v", err)
+			}
+			if len(projected.Items) != 1 || len(projected.Items[0]) != 2 || projected.Items[0]["tag_name"] != "v2.0.0" {
+				t.Fatalf("unexpected projected payload: %+v", projected)
+			}
+
+			_, rootConflict := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), releaseGroup)
+			if _, _, err := cmdtest.ExecuteCommand(rootConflict, "release", "list", "--repo", "gitee/demo", "--full", "--compact"); err == nil || !strings.Contains(cmdtest.RenderCLIError(err), "--full conflicts with --compact") {
+				t.Fatalf("expected --full/--compact conflict error, got %q (raw: %v)", cmdtest.RenderCLIError(err), err)
+			}
+
+			// --fields id 在 text 模式保持完整可读输出，并验证大整数精度与 TOON 对齐
+			const bigRelPayload = `[
+				{"id":9007199254740993,"tag_name":"v2.0.0","name":"Release 2.0","target_commitish":"main","created_at":"2026-02-01T00:00:00Z"},
+				{"id":9007199254740994,"tag_name":"v2.0.1","name":"Release 2.0.1","created_at":"2026-02-02T00:00:00Z"}
+			]`
+			cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+				return cmdtest.JSONResponse(http.StatusOK, bigRelPayload), nil
+			})
+			_, rootText := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), releaseGroup)
+			textOut, _, err := cmdtest.ExecuteCommand(rootText, "release", "list", "--repo", "gitee/demo", "--fields", "id")
+			if err != nil {
+				t.Fatalf("release list text with --fields id error = %v", err)
+			}
+			if !strings.Contains(textOut, "v2.0.0 - Release 2.0 (2026-02-01T00:00:00Z)") {
+				t.Fatalf("expected full text output even with --fields id, got:\n%s", textOut)
+			}
+			_, rootBigID := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), releaseGroup)
+			bigIDOut, _, err := cmdtest.ExecuteCommand(rootBigID, "release", "list", "--repo", "gitee/demo", "--fields", "id", "--json")
+			if err != nil {
+				t.Fatalf("release list --fields id --json error = %v", err)
+			}
+			if !strings.Contains(bigIDOut, "9007199254740993") {
+				t.Fatalf("expected exact int64 > 2^53, got:\n%s", bigIDOut)
+			}
+			_, rootToon := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), releaseGroup)
+			toonOut, _, err := cmdtest.ExecuteCommand(rootToon, "release", "list", "--repo", "gitee/demo", "--fields", "tag_name,target_commitish", "--format", "toon")
+			if err != nil {
+				t.Fatalf("release list --format toon error = %v (%s)", err, cmdtest.RenderCLIError(err))
+			}
+			if !strings.Contains(toonOut, "v2.0.0") || !strings.Contains(toonOut, "null") {
+				t.Fatalf("expected aligned TOON output, got:\n%s", toonOut)
+			}
+
+			// 分页边界零网络校验
+			called := false
+			cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+				called = true
+				return nil, nil
+			})
+			for _, tc := range []struct {
+				args []string
+				want string
+			}{
+				{args: []string{"release", "list", "--repo", "gitee/demo", "--page", "-1"}, want: "--page must be non-negative"},
+				{args: []string{"release", "list", "--repo", "gitee/demo", "--per-page", "101"}, want: "--per-page must not exceed 100"},
+			} {
+				_, rootBad := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), releaseGroup)
+				_, _, err := cmdtest.ExecuteCommand(rootBad, tc.args...)
+				if rendered := cmdtest.RenderCLIError(err); err == nil || !strings.Contains(rendered, tc.want) {
+					t.Fatalf("%v error = %q, want %q", tc.args, rendered, tc.want)
+				}
+			}
+			if called {
+				t.Fatal("pagination validation errors must not issue HTTP calls")
 			}
 		})
 

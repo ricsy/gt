@@ -3,6 +3,7 @@ package repo
 import (
 	"context"
 	"fmt"
+	"io"
 
 	surface "github.com/ricsy/command-surface-go"
 	"github.com/ricsy/gt/internal/cmdruntime"
@@ -15,8 +16,11 @@ const (
 )
 
 type repoListInput struct {
-	Owner string `json:"owner,omitempty"`
-	Limit int    `json:"limit,omitempty"`
+	Owner   string `json:"owner,omitempty"`
+	Page    int    `json:"page,omitempty"`
+	PerPage int    `json:"per_page,omitempty"`
+	Limit   int    `json:"limit,omitempty"`
+	surfacecli.OutputControl
 }
 
 type repoViewInput struct {
@@ -117,24 +121,48 @@ func decodeRepoCreateInput(values surface.CLIValues) repoCreateInput {
 }
 
 func repoListDeclaration() surface.Declaration {
-	return surfacecli.DefineReadCommand(surfacecli.ReadSpec[repoListInput, []api.Repository]{
+	options := []surface.CLIOption{
+		{Name: "owner", Description: "Owner username", Kind: surface.CLIValueString},
+		{Name: "limit", Description: "Alias for --per-page (default 30)", Kind: surface.CLIValueInt},
+	}
+	options = append(options, surfacecli.PaginationOptions()...)
+	options = append(options, surfacecli.OutputProjectionOptions()...)
+	return surfacecli.DefineReadCommand(surfacecli.ReadSpec[repoListInput, surfacecli.ProjectedOutput[any]]{
 		ID:      "repo.list",
 		Summary: "List repositories",
 		Path:    []string{"repo", "list"},
-		Options: []surface.CLIOption{
-			{Name: "owner", Description: "Owner username", Kind: surface.CLIValueString},
-			{Name: "limit", Description: "Maximum number of repos to list", Kind: surface.CLIValueInt, Default: 30},
-		},
+		Options: options,
 		Decode: func(values surface.CLIValues) (repoListInput, error) {
 			return repoListInput{
-				Owner: surfacecli.StringOption(values.Options, "owner"),
-				Limit: surfacecli.IntOption(values.Options, "limit"),
+				Owner:         surfacecli.StringOption(values.Options, "owner"),
+				Page:          surfacecli.IntOption(values.Options, "page"),
+				PerPage:       surfacecli.IntOption(values.Options, "per-page"),
+				Limit:         surfacecli.IntOption(values.Options, "limit"),
+				OutputControl: surfacecli.DecodeOutputControl(values),
 			}, nil
 		},
-		Handler: func(input repoListInput, execCtx surface.ExecutionContext) ([]api.Repository, error) {
+		Validate: func(input repoListInput) error {
+			if err := surfacecli.ValidateOutputControl(input.OutputControl); err != nil {
+				return err
+			}
+			if err := surfacecli.ValidatePagination(input.Page, input.PerPage); err != nil {
+				return err
+			}
+			_, err := surfacecli.ResolvePerPage(input.PerPage, input.Limit, 30)
+			return err
+		},
+		Handler: func(input repoListInput, execCtx surface.ExecutionContext) (surfacecli.ProjectedOutput[any], error) {
+			perPage, err := surfacecli.ResolvePerPage(input.PerPage, input.Limit, 30)
+			if err != nil {
+				return surfacecli.ProjectedOutput[any]{}, err
+			}
+			page := input.Page
+			if page <= 0 {
+				page = 1
+			}
 			client, err := cmdruntime.GetClient(execCtx.ContextOrBackground())
 			if err != nil {
-				return nil, err
+				return surfacecli.ProjectedOutput[any]{}, err
 			}
 
 			var repos []api.Repository
@@ -142,57 +170,73 @@ func repoListDeclaration() surface.Declaration {
 
 			if input.Owner != "" {
 				if err := cmdruntime.EnforceRepoScopeOwner(input.Owner); err != nil {
-					return nil, err
+					return surfacecli.ProjectedOutput[any]{}, err
 				}
 				scope, scopeErr := cmdruntime.LoadRepoScope()
 				if scopeErr != nil {
-					return nil, scopeErr
+					return surfacecli.ProjectedOutput[any]{}, scopeErr
 				}
 				if scope.Mode == cmdruntime.RepoScopeModeOrg && input.Owner == scope.Namespace {
-					repos, err2 = client.ListOrgRepos(input.Owner, api.ListOrgReposOptions{})
+					repos, err2 = client.ListOrgRepos(input.Owner, api.ListOrgReposOptions{Page: page, PerPage: perPage})
 				} else {
-					repos, err2 = client.ListUserRepos(input.Owner)
+					repos, err2 = client.ListUserReposWithPagination(input.Owner, page, perPage)
 				}
 			} else if scopedOwner, scopeErr := cmdruntime.ResolveScopedRepoOwner(); scopeErr != nil {
-				return nil, scopeErr
+				return surfacecli.ProjectedOutput[any]{}, scopeErr
 			} else if scopedOwner != "" {
 				scope, scopeErr := cmdruntime.LoadRepoScope()
 				if scopeErr != nil {
-					return nil, scopeErr
+					return surfacecli.ProjectedOutput[any]{}, scopeErr
 				}
 				if scope.Mode == cmdruntime.RepoScopeModeOrg {
-					repos, err2 = client.ListOrgRepos(scopedOwner, api.ListOrgReposOptions{})
+					repos, err2 = client.ListOrgRepos(scopedOwner, api.ListOrgReposOptions{Page: page, PerPage: perPage})
 				} else {
-					repos, err2 = client.ListUserRepos(scopedOwner)
+					repos, err2 = client.ListUserReposWithPagination(scopedOwner, page, perPage)
 				}
 			} else {
-				repos, err2 = client.ListRepos()
+				repos, err2 = client.ListReposWithPagination(page, perPage)
 			}
 
 			if err2 != nil {
-				return nil, fmt.Errorf("failed to list repos: %w", err2)
+				return surfacecli.ProjectedOutput[any]{}, fmt.Errorf("failed to list repos: %w", err2)
 			}
 
-			limit := input.Limit
-			if limit <= 0 || limit > len(repos) {
-				limit = len(repos)
+			var result any
+			if input.Full {
+				result = surfacecli.NewPageResult(repos, page, perPage)
+			} else {
+				result = surfacecli.NewPageResult(cmdruntime.SummarizeRepos(repos, input.Compact), page, perPage)
 			}
-			return repos[:limit], nil
+			return surfacecli.WrapProjectedOutput(result, input.Fields)
 		},
-		RenderText: func(repos []api.Repository, context surface.CLITextContext) error {
-			for _, repo := range repos {
-				vis := "public"
-				if repo.Private {
-					vis = "private"
-				}
-				_, _ = fmt.Fprintf(context.Writer, "%s [%s]\n", repo.FullName, vis)
-				if repo.Description != "" {
-					_, _ = fmt.Fprintf(context.Writer, "  %s\n", repo.Description)
-				}
-			}
-			return nil
+		RenderText: func(output surfacecli.ProjectedOutput[any], context surface.CLITextContext) error {
+			return renderRepoListText(output.Value, context.Writer)
 		},
 	})
+}
+
+func renderRepoListText(output any, w io.Writer) error {
+	writeRepo := func(fullName string, private bool, desc string) {
+		vis := "public"
+		if private {
+			vis = "private"
+		}
+		_, _ = fmt.Fprintf(w, "%s [%s]\n", fullName, vis)
+		if desc != "" {
+			_, _ = fmt.Fprintf(w, "  %s\n", desc)
+		}
+	}
+	switch typed := output.(type) {
+	case surfacecli.PageResult[cmdruntime.RepoSummary]:
+		for _, repo := range typed.Items {
+			writeRepo(repo.FullName, repo.Private, repo.Description)
+		}
+	case surfacecli.PageResult[api.Repository]:
+		for _, repo := range typed.Items {
+			writeRepo(repo.FullName, repo.Private, repo.Description)
+		}
+	}
+	return nil
 }
 
 func repoViewDeclaration() surface.Declaration {

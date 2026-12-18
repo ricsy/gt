@@ -2,6 +2,7 @@ package release
 
 import (
 	"fmt"
+	"io"
 
 	surface "github.com/ricsy/command-surface-go"
 	"github.com/ricsy/gt/internal/cmdruntime"
@@ -10,11 +11,10 @@ import (
 )
 
 type releaseListInput struct {
-	Repo string `json:"repo,omitempty"`
-}
-
-type releaseListOutput struct {
-	Releases []api.Release `json:"releases"`
+	Repo    string `json:"repo,omitempty"`
+	Page    int    `json:"page,omitempty"`
+	PerPage int    `json:"per_page,omitempty"`
+	surfacecli.OutputControl
 }
 
 type releaseTagInput struct {
@@ -43,36 +43,75 @@ func SurfaceDeclarations() []surface.Declaration {
 }
 
 func releaseListDeclaration() surface.Declaration {
-	return surfacecli.DefineReadCommand(surfacecli.ReadSpec[releaseListInput, releaseListOutput]{
+	options := []surface.CLIOption{surfacecli.RepoOption("")}
+	options = append(options, surfacecli.PaginationOptions()...)
+	options = append(options, surfacecli.OutputProjectionOptions()...)
+	return surfacecli.DefineReadCommand(surfacecli.ReadSpec[releaseListInput, surfacecli.ProjectedOutput[any]]{
 		ID:      "release.list",
 		Summary: "List releases for a repository",
 		Path:    []string{"release", "list"},
-		Options: []surface.CLIOption{surfacecli.RepoOption("")},
+		Options: options,
 		Decode: func(values surface.CLIValues) (releaseListInput, error) {
 			return releaseListInput{
-				Repo: surfacecli.StringOption(values.Options, "repo"),
+				Repo:          surfacecli.StringOption(values.Options, "repo"),
+				Page:          surfacecli.IntOption(values.Options, "page"),
+				PerPage:       surfacecli.IntOption(values.Options, "per-page"),
+				OutputControl: surfacecli.DecodeOutputControl(values),
 			}, nil
 		},
-		Handler: func(input releaseListInput, execCtx surface.ExecutionContext) (releaseListOutput, error) {
+		Validate: func(input releaseListInput) error {
+			if err := surfacecli.ValidateOutputControl(input.OutputControl); err != nil {
+				return err
+			}
+			return surfacecli.ValidatePagination(input.Page, input.PerPage)
+		},
+		Handler: func(input releaseListInput, execCtx surface.ExecutionContext) (surfacecli.ProjectedOutput[any], error) {
+			page := input.Page
+			if page <= 0 {
+				page = 1
+			}
+			perPage := input.PerPage
+			if perPage <= 0 {
+				perPage = 20
+			}
 			owner, repoName, client, err := cmdruntime.ResolveRepoClient(execCtx.ContextOrBackground(), input.Repo)
 			if err != nil {
-				return releaseListOutput{}, err
+				return surfacecli.ProjectedOutput[any]{}, err
 			}
-			releases, err := client.ListReleases(owner, repoName)
+			releases, err := client.ListReleasesWithPagination(owner, repoName, page, perPage)
 			if err != nil {
-				return releaseListOutput{}, err
+				return surfacecli.ProjectedOutput[any]{}, err
 			}
-			return releaseListOutput{Releases: releases}, nil
+			var result any
+			if input.Full {
+				result = surfacecli.NewPageResult(releases, page, perPage)
+			} else {
+				result = surfacecli.NewPageResult(cmdruntime.SummarizeReleases(releases, input.Compact), page, perPage)
+			}
+			return surfacecli.WrapProjectedOutput(result, input.Fields)
 		},
-		RenderText: func(output releaseListOutput, context surface.CLITextContext) error {
-			for _, r := range output.Releases {
-				if _, err := fmt.Fprintf(context.Writer, "%s - %s (%s)\n", r.TagName, r.Name, r.CreatedAt); err != nil {
-					return err
-				}
-			}
-			return nil
+		RenderText: func(output surfacecli.ProjectedOutput[any], context surface.CLITextContext) error {
+			return renderReleaseListText(output.Value, context.Writer)
 		},
 	})
+}
+
+func renderReleaseListText(output any, w io.Writer) error {
+	switch typed := output.(type) {
+	case surfacecli.PageResult[cmdruntime.ReleaseSummary]:
+		for _, r := range typed.Items {
+			if _, err := fmt.Fprintf(w, "%s - %s (%s)\n", r.TagName, r.Name, r.CreatedAt); err != nil {
+				return err
+			}
+		}
+	case surfacecli.PageResult[api.Release]:
+		for _, r := range typed.Items {
+			if _, err := fmt.Fprintf(w, "%s - %s (%s)\n", r.TagName, r.Name, r.CreatedAt); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func releaseViewDeclaration() surface.Declaration {

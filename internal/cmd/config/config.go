@@ -134,8 +134,9 @@ func SurfaceDeclarations() []surface.Declaration {
 				}
 				return configGetOutput(input), nil
 			},
-			RenderText: func(_ configGetOutput, _ surface.CLITextContext) error {
-				return nil
+			RenderText: func(output configGetOutput, context surface.CLITextContext) error {
+				_, err := fmt.Fprintf(context.Writer, "Set %s = %s\n", output.Key, output.Value)
+				return err
 			},
 		}),
 		surfacecli.DefineReadCommand(surfacecli.ReadSpec[configListInput, configListOutput]{

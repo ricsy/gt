@@ -50,7 +50,7 @@ func TestRepoSurfaceCommandsAndFlags(t *testing.T) {
 		path  []string
 		flags []string
 	}{
-		{path: []string{"repo", "list"}, flags: []string{"owner", "limit"}},
+		{path: []string{"repo", "list"}, flags: []string{"owner", "limit", "page", "per-page", "fields", "full", "compact"}},
 		{path: []string{"repo", "view"}},
 		{path: []string{"repo", "create"}, flags: []string{
 			"name", "description", "homepage", "private", "public",

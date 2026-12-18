@@ -48,29 +48,32 @@ func stubRepoCreateGitDiagnostics(t *testing.T) {
 
 func TestRepoSubcommandContracts(t *testing.T) {
 	t.Run("repo list limit owner and org scope [tc-007-1]", func(t *testing.T) {
-		t.Run("default_with_limit_truncation", func(t *testing.T) {
+		t.Run("forwards_pagination_without_client_truncation", func(t *testing.T) {
 			cmdtest.IsolateConfigDir(t)
 			cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
 				if req.Method != http.MethodGet || req.URL.Path != "/api/v5/user/repos" {
 					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
 				}
+				q := req.URL.Query()
+				if q.Get("page") != "2" || q.Get("per_page") != "2" {
+					t.Fatalf("unexpected pagination query: %s", req.URL.RawQuery)
+				}
 				return cmdtest.JSONResponse(http.StatusOK, `[
-					{"full_name":"gitee/one","private":false,"description":"first"},
-					{"full_name":"gitee/two","private":true,"description":"second"},
-					{"full_name":"gitee/three","private":false,"description":"third"}
+					{"id":1,"full_name":"gitee/one","private":false,"description":"first"},
+					{"id":2,"full_name":"gitee/two","private":true,"description":"second"},
+					{"id":3,"full_name":"gitee/three","private":false,"description":"third"}
 				]`), nil
 			})
 
 			_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), repoTestGroups()...)
-			stdout, _, err := cmdtest.ExecuteCommand(root, "repo", "list", "--limit", "2")
+			stdout, _, err := cmdtest.ExecuteCommand(root, "repo", "list", "--page", "2", "--limit", "2")
 			if err != nil {
 				t.Fatalf("repo list error = %v", err)
 			}
-			if !strings.Contains(stdout, "gitee/one [public]") || !strings.Contains(stdout, "gitee/two [private]") {
-				t.Fatalf("missing expected repos in stdout:\n%s", stdout)
-			}
-			if strings.Contains(stdout, "gitee/three") {
-				t.Fatalf("expected --limit 2 to truncate third repo:\n%s", stdout)
+			for _, want := range []string{"gitee/one [public]", "gitee/two [private]", "gitee/three [public]"} {
+				if !strings.Contains(stdout, want) {
+					t.Fatalf("expected server response without silent client truncation, missing %q:\n%s", want, stdout)
+				}
 			}
 		})
 
@@ -80,7 +83,11 @@ func TestRepoSubcommandContracts(t *testing.T) {
 				if req.Method != http.MethodGet || req.URL.Path != "/api/v5/users/alice/repos" {
 					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
 				}
-				return cmdtest.JSONResponse(http.StatusOK, `[{"full_name":"alice/demo","private":false}]`), nil
+				q := req.URL.Query()
+				if q.Get("page") != "1" || q.Get("per_page") != "30" {
+					t.Fatalf("unexpected pagination query: %s", req.URL.RawQuery)
+				}
+				return cmdtest.JSONResponse(http.StatusOK, `[{"id":10,"full_name":"alice/demo","private":false}]`), nil
 			})
 
 			_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), repoTestGroups()...)
@@ -99,18 +106,167 @@ func TestRepoSubcommandContracts(t *testing.T) {
 				if req.Method != http.MethodGet || req.URL.Path != "/api/v5/orgs/gitee/repos" {
 					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
 				}
-				return cmdtest.JSONResponse(http.StatusOK, `[{"full_name":"gitee/org-app","private":true}]`), nil
+				q := req.URL.Query()
+				if q.Get("page") != "3" || q.Get("per_page") != "15" {
+					t.Fatalf("unexpected pagination query: %s", req.URL.RawQuery)
+				}
+				return cmdtest.JSONResponse(http.StatusOK, `[{"id":20,"full_name":"gitee/org-app","private":true}]`), nil
 			})
 			t.Setenv("GT_REPO_SCOPE_MODE", cmdruntime.RepoScopeModeOrg)
 			t.Setenv("GT_REPO_SCOPE_NAMESPACE", "gitee")
 
 			_, root := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), repoTestGroups()...)
-			stdout, _, err := cmdtest.ExecuteCommand(root, "repo", "list", "--owner", "gitee")
+			stdout, _, err := cmdtest.ExecuteCommand(root, "repo", "list", "--owner", "gitee", "--page", "3", "--per-page", "15")
 			if err != nil {
 				t.Fatalf("repo list org scope error = %v", err)
 			}
 			if strings.TrimSpace(stdout) != "gitee/org-app [private]" {
 				t.Fatalf("unexpected stdout: %q", stdout)
+			}
+		})
+
+		t.Run("json_summary_projection_and_validation", func(t *testing.T) {
+			cmdtest.IsolateConfigDir(t)
+			const fullRepoPayload = `[{
+				"id": 77,
+				"full_name": "gitee/demo",
+				"name": "demo",
+				"private": false,
+				"default_branch": "main",
+				"description": "Demo repo",
+				"html_url": "https://gitee.com/gitee/demo",
+				"url": "https://gitee.com/api/v5/repos/gitee/demo",
+				"clone_url": "https://gitee.com/gitee/demo.git",
+				"ssh_url": "git@gitee.com:gitee/demo.git",
+				"forks_url": "https://gitee.com/api/v5/repos/gitee/demo/forks",
+				"keys_url": "https://gitee.com/api/v5/repos/gitee/demo/keys{/key_id}",
+				"collaborators_url": "https://gitee.com/api/v5/repos/gitee/demo/collaborators{/collaborator}",
+				"hooks_url": "https://gitee.com/api/v5/repos/gitee/demo/hooks",
+				"branches_url": "https://gitee.com/api/v5/repos/gitee/demo/branches{/branch}",
+				"tags_url": "https://gitee.com/api/v5/repos/gitee/demo/tags",
+				"blobs_url": "https://gitee.com/api/v5/repos/gitee/demo/git/blobs{/sha}",
+				"updated_at": "2026-01-05T00:00:00Z",
+				"owner": {"id": 1, "login": "gitee", "name": "Gitee", "avatar_url": "https://gitee.com/avatar.png"}
+			}]`
+
+			cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+				return cmdtest.JSONResponse(http.StatusOK, fullRepoPayload), nil
+			})
+
+			_, rootSummary := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), repoTestGroups()...)
+			summaryOut, _, err := cmdtest.ExecuteCommand(rootSummary, "repo", "list", "--per-page", "1", "--json")
+			if err != nil {
+				t.Fatalf("repo list --json error = %v", err)
+			}
+
+			_, rootFull := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), repoTestGroups()...)
+			fullOut, _, err := cmdtest.ExecuteCommand(rootFull, "repo", "list", "--per-page", "1", "--full", "--json")
+			if err != nil {
+				t.Fatalf("repo list --full --json error = %v", err)
+			}
+
+			if len(summaryOut) >= len(fullOut) {
+				t.Fatalf("expected summary JSON (%d bytes) smaller than --full (%d bytes)", len(summaryOut), len(fullOut))
+			}
+			var summaryEnv struct {
+				Count    int  `json:"count"`
+				Page     int  `json:"page"`
+				PerPage  int  `json:"per_page"`
+				HasMore  bool `json:"has_more"`
+				NextPage int  `json:"next_page"`
+			}
+			if err := json.Unmarshal([]byte(summaryOut), &summaryEnv); err != nil {
+				t.Fatalf("unmarshal summary output: %v\nraw: %s", err, summaryOut)
+			}
+			if summaryEnv.Count != 1 || summaryEnv.Page != 1 || summaryEnv.PerPage != 1 || !summaryEnv.HasMore || summaryEnv.NextPage != 2 {
+				t.Fatalf("expected page envelope metadata: %+v", summaryEnv)
+			}
+
+			_, rootFields := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), repoTestGroups()...)
+			fieldsOut, _, err := cmdtest.ExecuteCommand(rootFields, "repo", "list", "--per-page", "1", "--fields", "full_name,private", "--json")
+			if err != nil {
+				t.Fatalf("repo list --fields error = %v", err)
+			}
+			var projected struct {
+				Items []map[string]any `json:"items"`
+			}
+			if err := json.Unmarshal([]byte(fieldsOut), &projected); err != nil {
+				t.Fatalf("unmarshal projected: %v", err)
+			}
+			if len(projected.Items) != 1 || len(projected.Items[0]) != 2 || projected.Items[0]["full_name"] != "gitee/demo" {
+				t.Fatalf("unexpected projected payload: %+v", projected)
+			}
+
+			_, rootUnknown := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), repoTestGroups()...)
+			if _, _, err := cmdtest.ExecuteCommand(rootUnknown, "repo", "list", "--fields", "bad_field", "--json"); err == nil || !strings.Contains(cmdtest.RenderCLIError(err), "available fields:") {
+				t.Fatalf("expected unknown --fields error, got %q (raw: %v)", cmdtest.RenderCLIError(err), err)
+			}
+
+			_, rootConflict := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), repoTestGroups()...)
+			if _, _, err := cmdtest.ExecuteCommand(rootConflict, "repo", "list", "--full", "--compact"); err == nil || !strings.Contains(cmdtest.RenderCLIError(err), "--full conflicts with --compact") {
+				t.Fatalf("expected --full/--compact conflict error, got %q (raw: %v)", cmdtest.RenderCLIError(err), err)
+			}
+
+			_, rootLimitConflict := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), repoTestGroups()...)
+			if _, _, err := cmdtest.ExecuteCommand(rootLimitConflict, "repo", "list", "--per-page", "10", "--limit", "5"); err == nil || !strings.Contains(cmdtest.RenderCLIError(err), "conflicts with --limit") {
+				t.Fatalf("expected --per-page/--limit conflict error, got %q (raw: %v)", cmdtest.RenderCLIError(err), err)
+			}
+
+			// --fields id 在 text 模式保留可读输出，并保大整数精度与 TOON omitempty 对齐
+			const bigRepoPayload = `[
+				{"id":9007199254740993,"full_name":"gitee/one","private":false,"description":"Has desc"},
+				{"id":9007199254740994,"full_name":"gitee/two","private":true}
+			]`
+			cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+				return cmdtest.JSONResponse(http.StatusOK, bigRepoPayload), nil
+			})
+			_, rootText := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), repoTestGroups()...)
+			textOut, _, err := cmdtest.ExecuteCommand(rootText, "repo", "list", "--fields", "id")
+			if err != nil {
+				t.Fatalf("repo list text with --fields id error = %v", err)
+			}
+			if !strings.Contains(textOut, "gitee/one [public]") || !strings.Contains(textOut, "Has desc") {
+				t.Fatalf("expected full text output even with --fields id, got:\n%s", textOut)
+			}
+			_, rootBigID := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), repoTestGroups()...)
+			bigIDOut, _, err := cmdtest.ExecuteCommand(rootBigID, "repo", "list", "--fields", "id", "--json")
+			if err != nil {
+				t.Fatalf("repo list --fields id --json error = %v", err)
+			}
+			if !strings.Contains(bigIDOut, "9007199254740993") {
+				t.Fatalf("expected exact int64 > 2^53, got:\n%s", bigIDOut)
+			}
+			_, rootToon := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), repoTestGroups()...)
+			toonOut, _, err := cmdtest.ExecuteCommand(rootToon, "repo", "list", "--fields", "full_name,description", "--format", "toon")
+			if err != nil {
+				t.Fatalf("repo list --format toon error = %v (%s)", err, cmdtest.RenderCLIError(err))
+			}
+			if !strings.Contains(toonOut, "gitee/one") || !strings.Contains(toonOut, "null") {
+				t.Fatalf("expected aligned TOON output, got:\n%s", toonOut)
+			}
+
+			// 分页边界零网络校验
+			called := false
+			cmdtest.StubCommandHTTPClient(t, func(req *http.Request) (*http.Response, error) {
+				called = true
+				return nil, nil
+			})
+			for _, tc := range []struct {
+				args []string
+				want string
+			}{
+				{args: []string{"repo", "list", "--page", "-1"}, want: "--page must be non-negative"},
+				{args: []string{"repo", "list", "--per-page", "101"}, want: "--per-page must not exceed 100"},
+				{args: []string{"repo", "list", "--limit", "101"}, want: "--limit must not exceed 100"},
+			} {
+				_, rootBad := cmdtest.BuildTestSurfaceRoot(t, SurfaceDeclarations(), repoTestGroups()...)
+				_, _, err := cmdtest.ExecuteCommand(rootBad, tc.args...)
+				if rendered := cmdtest.RenderCLIError(err); err == nil || !strings.Contains(rendered, tc.want) {
+					t.Fatalf("%v error = %q, want %q", tc.args, rendered, tc.want)
+				}
+			}
+			if called {
+				t.Fatal("pagination validation errors must not issue HTTP calls")
 			}
 		})
 	})

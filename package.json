@@ -37,8 +37,8 @@
     "lint:md": "node scripts/repo-lint.mjs md"
   },
   "devDependencies": {
-    "@agentlint/language-go": "git+https://github.com/ricsy/agentlint.git#b1ee3ba1cacbb567a92c89e134a94ae921cbee8a&path:packages/language-go",
-    "agentlint": "git+https://github.com/ricsy/agentlint.git#b1ee3ba1cacbb567a92c89e134a94ae921cbee8a",
+    "@agentlint/language-go": "git+https://github.com/ricsy/agentlint.git#4dce9764132e29f3d9ec1e945dcaab5a4578c425&path:packages/language-go",
+    "agentlint": "git+https://github.com/ricsy/agentlint.git#4dce9764132e29f3d9ec1e945dcaab5a4578c425",
     "execa": "^9.6.1",
     "fast-glob": "^3.3.3",
     "github-actionlint": "^1.7.12",

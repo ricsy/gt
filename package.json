@@ -11,7 +11,7 @@
   "scripts": {
     "setup:hooks": "uv tool install --upgrade pre-commit && uvx pre-commit install --hook-type pre-commit --hook-type post-commit --hook-type pre-push && curl -sfL https://goreleaser.com/install.sh | sh",
     "build": "go build",
-    "link:global": "go install .",
+    "link:global": "node scripts/link-global.mjs",
     "test": "go test ./...",
     "test:verbose": "go test -v ./...",
     "test:integration": "pnpm run build && go test -v ./internal/cmd -run TestIntegration",
@@ -37,8 +37,8 @@
     "lint:md": "node scripts/repo-lint.mjs md"
   },
   "devDependencies": {
-    "@agentlint/language-go": "git+https://github.com/ricsy/agentlint.git#4dce9764132e29f3d9ec1e945dcaab5a4578c425&path:packages/language-go",
-    "agentlint": "git+https://github.com/ricsy/agentlint.git#4dce9764132e29f3d9ec1e945dcaab5a4578c425",
+    "@agentlint/language-go": "git+https://github.com/ricsy/agentlint.git#546fb9f221db09de0ae3d0a6c4d95264cbd0d190&path:packages/language-go",
+    "agentlint": "git+https://github.com/ricsy/agentlint.git#546fb9f221db09de0ae3d0a6c4d95264cbd0d190",
     "execa": "^9.6.1",
     "fast-glob": "^3.3.3",
     "github-actionlint": "^1.7.12",

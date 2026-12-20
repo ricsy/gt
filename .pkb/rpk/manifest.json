@@ -41,6 +41,12 @@
         "dshPackageName": "gt",
         "claudeMarketplace": false
       }
+    },
+    {
+      "id": "workflow:link-global",
+      "inputs": {
+        "ecosystem": "go"
+      }
     }
   ]
 }

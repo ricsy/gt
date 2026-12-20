@@ -39,10 +39,11 @@ repos:
         verbose: true
       - id: link-global
         name: link:global
-        entry: pnpm run link:global
+        entry: node scripts/link-global.mjs
         language: system
         pass_filenames: false
+        stages:
+          - post-commit
         always_run: true
-        stages: [ post-commit ]
 default_stages:
   - pre-commit

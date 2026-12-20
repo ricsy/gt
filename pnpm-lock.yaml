@@ -9,11 +9,11 @@ importers:
   .:
     devDependencies:
       '@agentlint/language-go':
-        specifier: git+https://github.com/ricsy/agentlint.git#4dce9764132e29f3d9ec1e945dcaab5a4578c425&path:packages/language-go
-        version: git+https://github.com/ricsy/agentlint.git#4dce9764132e29f3d9ec1e945dcaab5a4578c425&path:packages/language-go(agentlint-workspace@git+https://github.com/ricsy/agentlint.git#4dce9764132e29f3d9ec1e945dcaab5a4578c425(typescript@5.0.2))
+        specifier: git+https://github.com/ricsy/agentlint.git#546fb9f221db09de0ae3d0a6c4d95264cbd0d190&path:packages/language-go
+        version: git+https://github.com/ricsy/agentlint.git#546fb9f221db09de0ae3d0a6c4d95264cbd0d190&path:packages/language-go(agentlint-workspace@git+https://github.com/ricsy/agentlint.git#546fb9f221db09de0ae3d0a6c4d95264cbd0d190(typescript@5.0.2))
       agentlint:
-        specifier: git+https://github.com/ricsy/agentlint.git#4dce9764132e29f3d9ec1e945dcaab5a4578c425
-        version: agentlint-workspace@git+https://github.com/ricsy/agentlint.git#4dce9764132e29f3d9ec1e945dcaab5a4578c425(typescript@5.0.2)
+        specifier: git+https://github.com/ricsy/agentlint.git#546fb9f221db09de0ae3d0a6c4d95264cbd0d190
+        version: agentlint-workspace@git+https://github.com/ricsy/agentlint.git#546fb9f221db09de0ae3d0a6c4d95264cbd0d190(typescript@5.0.2)
       execa:
         specifier: ^9.6.1
         version: 9.6.1
@@ -35,12 +35,12 @@ importers:
 
 packages:
 
-  '@agentlint/language-go@git+https://github.com/ricsy/agentlint.git#4dce9764132e29f3d9ec1e945dcaab5a4578c425&path:packages/language-go':
-    resolution: {commit: 4dce9764132e29f3d9ec1e945dcaab5a4578c425, path: packages/language-go, repo: https://github.com/ricsy/agentlint.git, type: git}
+  '@agentlint/language-go@git+https://github.com/ricsy/agentlint.git#546fb9f221db09de0ae3d0a6c4d95264cbd0d190&path:packages/language-go':
+    resolution: {commit: 546fb9f221db09de0ae3d0a6c4d95264cbd0d190, path: packages/language-go, repo: https://github.com/ricsy/agentlint.git, type: git}
     version: 0.1.0
     engines: {node: '>=24'}
     peerDependencies:
-      agentlint: ^0.7.0
+      agentlint: ^0.8.0
 
   '@isaacs/fs-minipass@4.0.1':
     resolution: {integrity: sha512-wgm9Ehl2jpeqP3zw/7mo3kRHFp5MEDhqAdwy1fTGkHAwnkGOVsgpvQhL8B5n1qlb01jV3n/bI0ZfZp5lWA1k4w==}
@@ -218,9 +218,9 @@ packages:
     resolution: {integrity: sha512-+Ut8d9LLqwEvHHJl1+PIHqoyDxFgVN847JTVM3Izi3xHDWPE4UtzzXysMZQs64DMcrJfBeS/uoEP4AD3HQHnQQ==}
     engines: {node: '>=12.0'}
 
-  agentlint-workspace@git+https://github.com/ricsy/agentlint.git#4dce9764132e29f3d9ec1e945dcaab5a4578c425:
-    resolution: {commit: 4dce9764132e29f3d9ec1e945dcaab5a4578c425, repo: https://github.com/ricsy/agentlint.git, type: git}
-    version: 0.7.0
+  agentlint-workspace@git+https://github.com/ricsy/agentlint.git#546fb9f221db09de0ae3d0a6c4d95264cbd0d190:
+    resolution: {commit: 546fb9f221db09de0ae3d0a6c4d95264cbd0d190, repo: https://github.com/ricsy/agentlint.git, type: git}
+    version: 0.8.1
     engines: {dsh: 0.2.2-rc.3, node: '>=24'}
     hasBin: true
     peerDependencies:
@@ -794,6 +794,10 @@ packages:
     resolution: {integrity: sha512-kCZr2V3ch9i00x8zXRhjUNVcjG9ijES5dDudkXvUVCT5QlJNQWElSJdZqyPemffHoLNUYwOcou0Fy+ojN0uHSQ==}
     engines: {node: '>= 18'}
 
+  smol-toml@1.9.1:
+    resolution: {integrity: sha512-j7WyPdf0CJoutMzMoPLF/bVXHtKZIT9Rb4eGeEbWw8X2t5oirjPgpL+OpaENZrILYaXqYwnVH+qgUwVbl+pUJQ==}
+    engines: {node: '>= 18'}
+
   source-map-js@1.3.0:
     resolution: {integrity: sha512-pdUVfIWcK0kCgK831ibqkZDcL7I9zljjOu0TQFnA+fiQ6y1CYqYB7RkTOHHO45FGMg5P/Mvk/+4ToQ7gAYAL5Q==}
     engines: {node: '>=6.0.0'}
@@ -888,9 +892,9 @@ packages:
 
 snapshots:
 
-  '@agentlint/language-go@git+https://github.com/ricsy/agentlint.git#4dce9764132e29f3d9ec1e945dcaab5a4578c425&path:packages/language-go(agentlint-workspace@git+https://github.com/ricsy/agentlint.git#4dce9764132e29f3d9ec1e945dcaab5a4578c425(typescript@5.0.2))':
+  '@agentlint/language-go@git+https://github.com/ricsy/agentlint.git#546fb9f221db09de0ae3d0a6c4d95264cbd0d190&path:packages/language-go(agentlint-workspace@git+https://github.com/ricsy/agentlint.git#546fb9f221db09de0ae3d0a6c4d95264cbd0d190(typescript@5.0.2))':
     dependencies:
-      agentlint: agentlint-workspace@git+https://github.com/ricsy/agentlint.git#4dce9764132e29f3d9ec1e945dcaab5a4578c425(typescript@5.0.2)
+      agentlint: agentlint-workspace@git+https://github.com/ricsy/agentlint.git#546fb9f221db09de0ae3d0a6c4d95264cbd0d190(typescript@5.0.2)
 
   '@isaacs/fs-minipass@4.0.1':
     dependencies:
@@ -1085,7 +1089,7 @@ snapshots:
 
   adm-zip@0.5.17: {}
 
-  agentlint-workspace@git+https://github.com/ricsy/agentlint.git#4dce9764132e29f3d9ec1e945dcaab5a4578c425(typescript@5.0.2):
+  agentlint-workspace@git+https://github.com/ricsy/agentlint.git#546fb9f221db09de0ae3d0a6c4d95264cbd0d190(typescript@5.0.2):
     dependencies:
       '@prisma/internals': 7.10.1(typescript@5.0.2)
       '@sourcegraph/tree-sitter-wasms': 0.1.9
@@ -1101,6 +1105,7 @@ snapshots:
       postcss-selector-parser: 7.2.1
       proper-lockfile: 4.1.2
       simple-git: 4.3.0
+      smol-toml: 1.9.1
       ts-morph: 28.0.0
       typescript: 5.0.2
       web-tree-sitter: 0.25.10
@@ -1743,6 +1748,8 @@ snapshots:
   slash@5.1.0: {}
 
   smol-toml@1.8.0: {}
+
+  smol-toml@1.9.1: {}
 
   source-map-js@1.3.0: {}
 

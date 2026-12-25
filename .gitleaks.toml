@@ -12,3 +12,15 @@ regexTarget = "line"
 regexes = [
   '''^\+?[ \t]*(?:[A-Za-z0-9_]+[ \t]+)?"github\.com/[r]icsy/[g]t(?:/[^"]+)?"[ \t]*\r?$''',
 ]
+
+[[allowlists]]
+description = "Allow pinned setup-node action SHA in workflow files"
+condition = "AND"
+targetRules = ["sourcegraph-access-token"]
+paths = [
+  '''^\.github/workflows/(ci|release)\.yml$''',
+]
+regexTarget = "line"
+regexes = [
+  '''^\+.*setup-node@''',
+]

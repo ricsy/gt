@@ -18,6 +18,18 @@
       "inputs": {}
     },
     {
+      "id": "lint:node-version",
+      "inputs": {}
+    },
+    {
+      "id": "lint:toml",
+      "inputs": {}
+    },
+    {
+      "id": "lint:ts",
+      "inputs": {}
+    },
+    {
       "id": "plugin:bundle",
       "inputs": {
         "hosts": [

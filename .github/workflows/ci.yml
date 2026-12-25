@@ -2,9 +2,10 @@ name: CI
 
 on:
   push:
-    branches:
-      - main
+    tags:
+      - 'v*'
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -55,10 +56,7 @@ jobs:
           version: 12
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
+        uses: ricsy/shared-actions/.github/actions/setup-node@3cf484db32c3328b462c49b1e169ed4164adedbf # main 2026-11-09
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile

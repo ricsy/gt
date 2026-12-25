@@ -1,5 +1,5 @@
 allowBuilds:
-  '@agentlint/language-go@git+https://github.com/ricsy/agentlint.git#546fb9f221db09de0ae3d0a6c4d95264cbd0d190&path:packages/language-go': true
+  '@agentlint/language-go@git+https://github.com/ricsy/agentlint.git#edf43c9737bb8f05bf11033cc7d14643c1487ec0&path:packages/language-go': true
   '@prisma/engines': false
   better-sqlite3: false
   tree-sitter: false

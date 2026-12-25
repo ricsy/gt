@@ -7,6 +7,18 @@ repos:
         language: system
         files: \.md$
         verbose: true
+      - id: lint-toml
+        name: lint:toml
+        entry: pnpm run lint:toml --cache
+        language: system
+        files: \.toml$
+        verbose: true
+      - id: lint-ts
+        name: lint:ts
+        entry: pnpm run lint:ts --cache
+        language: system
+        files: (\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|vue)$|(^|/)package\.json$|(^|/)tsconfig[^/]*\.json$)
+        verbose: true
       - id: lint-go
         name: lint:go
         entry: go run ./scripts/repo-lint.go go
@@ -19,9 +31,15 @@ repos:
         language: system
         files: ^\.github/(workflows|actions)/.*\.ya?ml$
         verbose: true
+      - id: lint-node-version
+        name: lint:node-version
+        entry: pnpm run lint:node-version --cache
+        language: system
+        files: (^|/)(SKILL\.md|Dockerfile(?:\.[^/]+)?|ts(?:up|down)\.[^/]*\.m?ts)$|^\.github/(workflows|actions)/.*\.ya?ml$
+        verbose: true
       - id: lint-agent-commit
         name: lint:agent:commit
-        entry: pnpm run lint:agent --cache --rule-set commit
+        entry: pnpm run lint:agent --cache --rule-set commit --staged
         language: system
         stages:
           - pre-commit

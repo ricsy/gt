@@ -1,6 +1,7 @@
 // 由 repo-kit 生成；运行 rpk lint apply --yes 可更新。
-// Template SHA256: ec36335d94d3
+// Template SHA256: 51cdb49d3cf1
 // 这是生成项目的 Go lint runner 源码。
+/* agentlint-disable */
 package main
 
 import (
